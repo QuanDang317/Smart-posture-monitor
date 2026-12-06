@@ -219,3 +219,64 @@ def test_cors_configuration_and_no_unsafe_innerhtml(monkeypatch) -> None:
         Path(__file__).resolve().parents[1] / "app" / "templates" / "index.html"
     ).read_text(encoding="utf-8")
     assert ".innerHTML" not in index_html
+
+
+def test_http_alert_threshold_does_not_leak_to_new_ws_session(monkeypatch) -> None:
+    eng = _make_test_engine(calibration_samples=2)
+    monkeypatch.setattr(app_module, "engine", eng)
+    monkeypatch.setattr(app_module, "get_engine", lambda: eng)
+
+    created_sessions = []
+    orig_create_session = eng.create_session
+
+    def _capture_session(*args, **kwargs):
+        sess = orig_create_session(*args, **kwargs)
+        created_sessions.append(sess)
+        return sess
+
+    monkeypatch.setattr(eng, "create_session", _capture_session)
+
+    with TestClient(app_module.app) as client:
+        resp = client.post("/api/set_alert_threshold", json={"seconds": 25})
+        assert resp.status_code == 200
+        assert eng.stats.alert_threshold_seconds == 25.0
+
+        with client.websocket_connect("/ws/stream") as ws:
+            assert len(created_sessions) == 1
+            assert created_sessions[0].stats.alert_threshold_seconds == 2.0
+
+            # Non-finite threshold over WS must be rejected cleanly
+            ws.send_text(json.dumps({"action": "set_alert_threshold", "seconds": "inf"}))
+            err = ws.receive_json()
+            assert err["status"] == "ERROR"
+            assert err["code"] == "INVALID_PAYLOAD"
+
+
+def test_cors_rejects_untrusted_origin_on_http_request(monkeypatch) -> None:
+    eng = _make_test_engine(calibration_samples=2)
+    monkeypatch.setattr(app_module, "engine", eng)
+    monkeypatch.setattr(app_module, "get_engine", lambda: eng)
+
+    with TestClient(app_module.app) as client:
+        disallowed_preflight = client.options(
+            "/api/info",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert disallowed_preflight.status_code == 400
+        assert "access-control-allow-origin" not in disallowed_preflight.headers
+
+        disallowed_get = client.get(
+            "/api/info",
+            headers={"Origin": "https://evil.example"},
+        )
+        assert "access-control-allow-origin" not in disallowed_get.headers
+
+        allowed_get = client.get(
+            "/api/info",
+            headers={"Origin": "http://localhost:8000"},
+        )
+        assert allowed_get.status_code == 200
+        assert allowed_get.headers.get("access-control-allow-origin") == "http://localhost:8000"

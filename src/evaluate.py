@@ -524,6 +524,17 @@ def save_per_person_plot(frame: pd.DataFrame, path: Path) -> None:
 # Báo cáo Markdown
 # ============================================================
 
+def _frame_to_markdown(frame: pd.DataFrame) -> str:
+    headers = [str(col) for col in frame.columns]
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in frame.itertuples(index=False, name=None):
+        lines.append("| " + " | ".join(str(val) for val in row) + " |")
+    return "\n".join(lines)
+
+
 def write_summary(
     path: Path,
     model_name: str,
@@ -569,11 +580,11 @@ def write_summary(
         "",
         "## Per-class metrics",
         "",
-        class_report.to_markdown(index=False),
+        _frame_to_markdown(class_report),
         "",
         "## Per-person metrics",
         "",
-        per_person.to_markdown(index=False),
+        _frame_to_markdown(per_person),
         "",
         "## Confusion matrix",
         "",

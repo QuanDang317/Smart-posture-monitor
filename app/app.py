@@ -11,6 +11,7 @@ import base64
 import binascii
 import json
 import logging
+import math
 import os
 import sys
 import threading
@@ -256,8 +257,11 @@ async def websocket_stream(websocket: WebSocket):
                         })
                     elif action == "set_alert_threshold":
                         try:
-                            seconds = session.set_alert_threshold(float(msg.get("seconds", 2)))
-                        except (TypeError, ValueError):
+                            raw_seconds = float(msg.get("seconds", 2))
+                            if not math.isfinite(raw_seconds):
+                                raise ValueError("Non-finite alert threshold")
+                            seconds = session.set_alert_threshold(raw_seconds)
+                        except (TypeError, ValueError, OverflowError):
                             await websocket.send_json({
                                 "status": "ERROR",
                                 "code": "INVALID_PAYLOAD",
@@ -313,6 +317,8 @@ async def websocket_stream(websocket: WebSocket):
                     "code": "INVALID_PAYLOAD",
                     "message": "Invalid JSON message.",
                 })
+            except WebSocketDisconnect:
+                raise
             except Exception:
                 logger.exception("Unhandled error processing WebSocket message")
                 error_result: dict[str, Any] = {
@@ -322,7 +328,10 @@ async def websocket_stream(websocket: WebSocket):
                 }
                 if client_time is not None:
                     error_result["client_time"] = client_time
-                await websocket.send_json(error_result)
+                try:
+                    await websocket.send_json(error_result)
+                except (WebSocketDisconnect, RuntimeError):
+                    break
     except WebSocketDisconnect:
         pass
 

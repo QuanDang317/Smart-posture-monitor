@@ -2374,27 +2374,31 @@
       });
 
       btnSaveSettings.addEventListener("click", async () => {
-        const s = Number(settingAlertSec.value) || 2;
+        const s = Math.max(
+          1,
+          Math.min(Math.trunc(Number(settingAlertSec.value) || 2), 60),
+        );
         try {
-          const response = await fetch("/api/set_alert_threshold", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ seconds: s }),
-          });
-
-          const data = await response.json();
-          if (!response.ok)
-            throw new Error(data.detail || "Lỗi cập nhật ngưỡng");
-
-          // CẬP NHẬT BIẾN NGƯỠNG ĐỘNG
-          currentAlertThresholdSec = Number(data.seconds);
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(
               JSON.stringify({
                 action: "set_alert_threshold",
-                seconds: currentAlertThresholdSec,
+                seconds: s,
               }),
             );
+            currentAlertThresholdSec = s;
+          } else {
+            const response = await fetch("/api/set_alert_threshold", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ seconds: s }),
+            });
+
+            const data = await response.json();
+            if (!response.ok)
+              throw new Error(data.detail || "Lỗi cập nhật ngưỡng");
+
+            currentAlertThresholdSec = Number(data.seconds);
           }
 
           modalSettings.classList.add("hidden");
@@ -2523,6 +2527,11 @@
             return;
           }
           const isFrameResult = data.client_time !== undefined;
+          const isErrorResult = data.status === "ERROR";
+          const hadFrameInFlight = frameInFlight;
+          if (isErrorResult) {
+            frameInFlight = false;
+          }
           if (isFrameResult) {
             frameInFlight = false;
             latestRoundTripMs = Math.max(
@@ -2557,6 +2566,7 @@
           if (isStreaming) updateUI(data);
           // Chỉ lấy frame mới nhất sau khi backend trả kết quả; không tạo queue.
           if (isFrameResult) sendFrame();
+          else if (isErrorResult && hadFrameInFlight) sendFrame();
         };
       }
 

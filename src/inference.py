@@ -139,6 +139,7 @@ class PostureInferenceEngine:
 
         self.calibration_samples = calibration_samples
         self.fps = fps
+        self.default_alert_threshold_seconds = 2.0
         self.default_session = self.create_session()
 
     def create_session(
@@ -147,16 +148,11 @@ class PostureInferenceEngine:
         alert_threshold_seconds: Optional[float] = None,
     ) -> PostureSessionState:
         """Tạo trạng thái phiên độc lập cho một kết nối WebSocket mới."""
-        default_threshold = (
-            self.default_session.stats.alert_threshold_seconds
-            if hasattr(self, "default_session")
-            else 2.0
-        )
         return PostureSessionState(
             calibration_samples=calibration_samples or self.calibration_samples,
             fps=self.fps,
             alert_threshold_seconds=(
-                default_threshold
+                self.default_alert_threshold_seconds
                 if alert_threshold_seconds is None
                 else alert_threshold_seconds
             ),

@@ -45,7 +45,7 @@ Evaluated via **nested Leave-One-Person-Out (LOPO)** CV (`person_id` grouping, 0
 | **Selected Model** | `SVM_RBF` | `C=1`, `gamma=0.01`, `class_weight="balanced"`, `StandardScaler` |
 | **Unweighted LOPO Macro-F1 (Mean)** | **92.0%** (`0.9199`) | Std `0.1100` across 14 person folds |
 | **Worst-Subject LOPO Macro-F1** | **0.67** (`0.6719`) | Reflects cross-subject variance on edge subjects (`person02`, `person13`) |
-| **Pooled OOF Macro-F1** | **93.7%** *(exact: `93.63%` OOF Macro-F1 / `93.69%` OOF Accuracy)* | Aggregated out-of-fold predictions (`N = 3,976`) |
+| **Pooled OOF Macro-F1** | **93.6%** *(exact: `93.63%` OOF Macro-F1 / `93.69%` OOF Accuracy)* | Aggregated out-of-fold predictions (`N = 3,976`) |
 
 ### Per-Class OOF Performance (`SVM_RBF`)
 
