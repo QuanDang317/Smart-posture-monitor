@@ -1,378 +1,100 @@
-import sys
+from pathlib import Path
 
-if "pytest" in sys.modules:
-    import pytest
+import numpy as np
+import pytest
 
-    pytest.skip(
-        "Webcam integration script; run directly with python when a camera is available.",
-        allow_module_level=True,
-    )
-
-import cv2
-
-from src.pose_detector import PoseDetector
+from src import pose_detector as pd_mod
 
 
-# ============================================================
-# 1. Khởi tạo PoseDetector
-# ============================================================
+class _TensorWrapper:
+    def __init__(self, arr: np.ndarray) -> None:
+        self._arr = np.asarray(arr, dtype=np.float32)
 
-# Không cần truyền model_path nữa.
-#
-# PoseDetector sẽ tự dùng:
-#
-# models/yolo26n-pose.pt
+    def detach(self):
+        return self
 
-detector = PoseDetector(
-    person_conf_threshold=0.5
-)
+    def cpu(self):
+        return self
 
+    def numpy(self) -> np.ndarray:
+        return self._arr
 
-# ============================================================
-# 2. Mở webcam
-# ============================================================
-
-cap = cv2.VideoCapture(0)
+    def __getitem__(self, idx):
+        return _TensorWrapper(self._arr[idx])
 
 
-if not cap.isOpened():
+class _FakeBoxes:
+    def __init__(self, xyxy: np.ndarray, conf: np.ndarray) -> None:
+        self.xyxy = _TensorWrapper(xyxy)
+        self.conf = _TensorWrapper(conf)
 
-    raise RuntimeError(
-        "Không thể mở webcam."
-    )
-
-
-# ============================================================
-# Một số cấu hình chỉ dùng để hiển thị
-# ============================================================
-
-KEYPOINT_DISPLAY_THRESHOLD = 0.20
+    def __len__(self) -> int:
+        return len(self.conf.numpy())
 
 
-# ============================================================
-# 3. Webcam loop
-# ============================================================
+class _FakeKeypoints:
+    def __init__(self, xy: np.ndarray, conf: np.ndarray) -> None:
+        self.xy = _TensorWrapper(xy)
+        self.conf = _TensorWrapper(conf)
 
-while True:
 
-    ret, frame = cap.read()
+class _FakeResult:
+    def __init__(self, xyxy: np.ndarray, box_conf: np.ndarray, kp_xy: np.ndarray, kp_conf: np.ndarray) -> None:
+        self.boxes = _FakeBoxes(xyxy, box_conf)
+        self.keypoints = _FakeKeypoints(kp_xy, kp_conf)
 
-    if not ret:
 
-        print(
-            "Không đọc được frame từ webcam"
+class _FakeYOLO:
+    def __init__(self, _model_path: str) -> None:
+        pass
+
+    def predict(self, **kwargs):
+        # Two persons: person 0 is far corner high conf; person 1 is centered
+        xyxy = np.array(
+            [
+                [0.0, 0.0, 60.0, 60.0],
+                [240.0, 160.0, 400.0, 400.0],
+            ],
+            dtype=np.float32,
         )
+        box_conf = np.array([0.95, 0.85], dtype=np.float32)
+        kp_xy = np.zeros((2, 17, 2), dtype=np.float32)
+        kp_xy[1, 0] = [320.0, 200.0]
+        kp_xy[1, 1] = [340.0, 180.0]
+        kp_xy[1, 2] = [300.0, 180.0]
+        kp_xy[1, 3] = [360.0, 190.0]
+        kp_xy[1, 5] = [390.0, 300.0]
+        kp_xy[1, 6] = [250.0, 300.0]
+        kp_conf = np.full((2, 17), 0.9, dtype=np.float32)
+        return [_FakeResult(xyxy, box_conf, kp_xy, kp_conf)]
 
-        break
 
+def test_pose_detector_offline_selection_and_6_keypoints(
+    monkeypatch, tmp_path: Path
+) -> None:
+    fake_pt = tmp_path / "yolo26n-pose.pt"
+    fake_pt.write_bytes(b"fake")
 
-    # ========================================================
-    # IMAGE -> POSE DETECTOR
-    # ========================================================
+    monkeypatch.setattr(pd_mod, "YOLO", _FakeYOLO)
+    monkeypatch.setattr(pd_mod, "_resolve_device", lambda _d=None: "cpu")
 
+    detector = pd_mod.PoseDetector(model_path=fake_pt, person_conf_threshold=0.45)
+
+    assert detector.detect(None) is None
+    with pytest.raises(TypeError):
+        detector.detect("not-an-image")  # type: ignore[arg-type]
+
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
     pose = detector.detect(frame)
 
-
-    if pose is not None:
-
-        # ====================================================
-        # 4. Bounding box
-        # ====================================================
-
-        bbox = pose["bbox"]
-
-        x1 = int(bbox[0])
-        y1 = int(bbox[1])
-        x2 = int(bbox[2])
-        y2 = int(bbox[3])
-
-
-        cv2.rectangle(
-            frame,
-            (x1, y1),
-            (x2, y2),
-            (0, 255, 0),
-            2
-        )
-
-
-        # ====================================================
-        # 5. Person confidence
-        # ====================================================
-
-        person_confidence = (
-            pose["person_confidence"]
-        )
-
-
-        cv2.putText(
-            frame,
-
-            f"Person: {person_confidence:.2f}",
-
-            (
-                x1,
-                max(y1 - 10, 25)
-            ),
-
-            cv2.FONT_HERSHEY_SIMPLEX,
-
-            0.7,
-
-            (0, 255, 0),
-
-            2
-        )
-
-
-        # ====================================================
-        # 6. Lấy 6 keypoints
-        # ====================================================
-
-        keypoints = pose["keypoints"]
-
-
-        # ====================================================
-        # 7. Vẽ 6 keypoints
-        # ====================================================
-
-        for name, point in keypoints.items():
-
-            x = int(point[0])
-            y = int(point[1])
-
-            confidence = float(
-                point[2]
-            )
-
-
-            # Nếu confidence quá thấp
-            # thì không vẽ điểm đó.
-
-            if (
-                confidence
-                <
-                KEYPOINT_DISPLAY_THRESHOLD
-            ):
-                continue
-
-
-            # Vẽ điểm
-
-            cv2.circle(
-                frame,
-                (x, y),
-                5,
-                (0, 0, 255),
-                -1
-            )
-
-
-            # Tên điểm + confidence
-
-            cv2.putText(
-                frame,
-
-                f"{name}: {confidence:.2f}",
-
-                (
-                    x + 7,
-                    y - 7
-                ),
-
-                cv2.FONT_HERSHEY_SIMPLEX,
-
-                0.4,
-
-                (255, 255, 0),
-
-                1
-            )
-
-
-        # ====================================================
-        # 8. Vẽ một số đường nối để dễ quan sát
-        # ====================================================
-
-        def get_xy(name):
-
-            point = keypoints[name]
-
-            confidence = float(
-                point[2]
-            )
-
-            if (
-                confidence
-                <
-                KEYPOINT_DISPLAY_THRESHOLD
-            ):
-                return None
-
-            return (
-                int(point[0]),
-                int(point[1])
-            )
-
-
-        nose = get_xy(
-            "nose"
-        )
-
-        left_eye = get_xy(
-            "left_eye"
-        )
-
-        right_eye = get_xy(
-            "right_eye"
-        )
-
-        left_ear = get_xy(
-            "left_ear"
-        )
-
-        left_shoulder = get_xy(
-            "left_shoulder"
-        )
-
-        right_shoulder = get_xy(
-            "right_shoulder"
-        )
-
-
-        # ---------------------------------------------
-        # Eye line
-        # ---------------------------------------------
-
-        if (
-            left_eye is not None
-            and right_eye is not None
-        ):
-
-            cv2.line(
-                frame,
-                left_eye,
-                right_eye,
-                (255, 0, 255),
-                2
-            )
-
-
-        # ---------------------------------------------
-        # Left eye -> Left ear
-        # ---------------------------------------------
-
-        if (
-            left_eye is not None
-            and left_ear is not None
-        ):
-
-            cv2.line(
-                frame,
-                left_eye,
-                left_ear,
-                (255, 0, 255),
-                2
-            )
-
-
-        # ---------------------------------------------
-        # Shoulder line
-        # ---------------------------------------------
-
-        if (
-            left_shoulder is not None
-            and right_shoulder is not None
-        ):
-
-            cv2.line(
-                frame,
-                left_shoulder,
-                right_shoulder,
-                (255, 0, 255),
-                2
-            )
-
-
-        # ---------------------------------------------
-        # Nose -> eyes
-        # ---------------------------------------------
-
-        if (
-            nose is not None
-            and left_eye is not None
-        ):
-
-            cv2.line(
-                frame,
-                nose,
-                left_eye,
-                (255, 0, 255),
-                1
-            )
-
-
-        if (
-            nose is not None
-            and right_eye is not None
-        ):
-
-            cv2.line(
-                frame,
-                nose,
-                right_eye,
-                (255, 0, 255),
-                1
-            )
-
-
-    else:
-
-        # ====================================================
-        # Không tìm thấy person
-        # ====================================================
-
-        cv2.putText(
-            frame,
-
-            "No person detected",
-
-            (20, 40),
-
-            cv2.FONT_HERSHEY_SIMPLEX,
-
-            0.8,
-
-            (0, 0, 255),
-
-            2
-        )
-
-
-    # ========================================================
-    # 9. Hiển thị webcam
-    # ========================================================
-
-    cv2.imshow(
-        "Pose Detector Test - YOLO26n Pose",
-        frame
-    )
-
-
-    # ========================================================
-    # 10. Bấm q để thoát
-    # ========================================================
-
-    key = cv2.waitKey(1) & 0xFF
-
-    if key == ord("q"):
-        break
-
-
-# ============================================================
-# 11. Cleanup
-# ============================================================
-
-cap.release()
-
-cv2.destroyAllWindows()
+    assert pose is not None
+    assert set(pose["keypoints"].keys()) == {
+        "nose",
+        "left_eye",
+        "right_eye",
+        "left_ear",
+        "left_shoulder",
+        "right_shoulder",
+    }
+    assert "right_ear" not in pose["keypoints"]
+    np.testing.assert_allclose(pose["keypoints"]["nose"][:2], [320.0, 200.0])

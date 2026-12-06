@@ -1,10 +1,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 
 from src.feature_extractor import FeatureExtractor
+from src.personal_calibration import PersonalCalibration
+
+
+@dataclass
+class Rep13Dataset:
+    """Dataset REP13 đã áp dụng Personal Baseline theo từng recording."""
+
+    X_rep: pd.DataFrame
+    y: pd.Series
+    groups: pd.Series
+    metadata: pd.DataFrame
+    audit: pd.DataFrame
 
 
 class RepresentationBuilder:
@@ -217,3 +231,118 @@ class RepresentationBuilder:
     def _wrap_angle_deg(angle: np.ndarray) -> np.ndarray:
         """Đưa angle delta về [-180, 180)."""
         return (angle + 180.0) % 360.0 - 180.0
+
+
+def build_rep13_dataset_for_recordings(
+    X_raw: pd.DataFrame,
+    y: pd.Series,
+    groups: pd.Series,
+    metadata: pd.DataFrame,
+    calibration_samples: int = 30,
+    correct_label: str = "correct",
+) -> Rep13Dataset:
+    """
+    Xây dựng dataset REP13 theo recording_id bằng 30 frame correct đầu tiên
+    làm personal baseline và loại bỏ các frame calibration khỏi tập ML.
+    """
+    if not (len(X_raw) == len(y) == len(groups) == len(metadata)):
+        raise ValueError("X_raw, y, groups và metadata phải có cùng số sample.")
+
+    raw_cols = list(FeatureExtractor.FEATURE_NAMES)
+    if list(X_raw.columns) != raw_cols:
+        raise ValueError("Thứ tự cột X_raw không khớp FeatureExtractor.FEATURE_NAMES.")
+
+    work_X = X_raw.reset_index(drop=True)
+    work_y = y.reset_index(drop=True)
+    work_groups = groups.astype(str).reset_index(drop=True)
+    work_meta = metadata.reset_index(drop=True)
+
+    builder = RepresentationBuilder()
+    rep_chunks: list[pd.DataFrame] = []
+    y_chunks: list[pd.Series] = []
+    group_chunks: list[pd.Series] = []
+    meta_chunks: list[pd.DataFrame] = []
+    audit_rows: list[dict[str, object]] = []
+
+    has_frame_index = "frame_index" in work_meta.columns
+    order_source = "frame_index" if has_frame_index else "row_order"
+
+    for recording_id, rec_idx in work_meta.groupby("recording_id", sort=True).groups.items():
+        positions = np.asarray(list(rec_idx), dtype=int)
+        if has_frame_index:
+            frame_order = np.argsort(
+                work_meta.iloc[positions]["frame_index"].to_numpy(dtype=np.int64),
+                kind="mergesort",
+            )
+            positions = positions[frame_order]
+
+        rec_meta = work_meta.iloc[positions]
+        person_id = str(rec_meta["person_id"].iloc[0])
+        is_correct = rec_meta["label"].astype(str).to_numpy() == correct_label
+        correct_positions = positions[is_correct]
+
+        if len(correct_positions) < calibration_samples:
+            audit_rows.append(
+                {
+                    "recording_id": str(recording_id),
+                    "person_id": person_id,
+                    "total_samples": int(len(positions)),
+                    "correct_samples": int(len(correct_positions)),
+                    "calibration_samples": 0,
+                    "remaining_correct": int(len(correct_positions)),
+                    "remaining_total": 0,
+                    "baseline_created": False,
+                    "order_source": order_source,
+                    "skip_reason": "insufficient_calibration_samples",
+                }
+            )
+            continue
+
+        cal_positions = correct_positions[:calibration_samples]
+        cal_set = set(cal_positions.tolist())
+        rem_positions = np.asarray(
+            [pos for pos in positions if pos not in cal_set],
+            dtype=int,
+        )
+
+        cal_raw = work_X.iloc[cal_positions].to_numpy(dtype=np.float64)
+        baseline = PersonalCalibration(target_samples=calibration_samples).fit(cal_raw)
+
+        if len(rem_positions) > 0:
+            rem_raw = work_X.iloc[rem_positions].to_numpy(dtype=np.float64)
+            rep_array = builder.transform_batch(rem_raw, baseline)
+            rep_df = pd.DataFrame(
+                rep_array,
+                columns=list(RepresentationBuilder.OUTPUT_FEATURE_NAMES),
+            )
+            rep_chunks.append(rep_df)
+            y_chunks.append(work_y.iloc[rem_positions].reset_index(drop=True))
+            group_chunks.append(work_groups.iloc[rem_positions].reset_index(drop=True))
+            meta_chunks.append(work_meta.iloc[rem_positions].reset_index(drop=True))
+
+        remaining_correct = int(len(correct_positions) - len(cal_positions))
+        audit_rows.append(
+            {
+                "recording_id": str(recording_id),
+                "person_id": person_id,
+                "total_samples": int(len(positions)),
+                "correct_samples": int(len(correct_positions)),
+                "calibration_samples": int(len(cal_positions)),
+                "remaining_correct": remaining_correct,
+                "remaining_total": int(len(rem_positions)),
+                "baseline_created": True,
+                "order_source": order_source,
+                "skip_reason": "",
+            }
+        )
+
+    if not rep_chunks:
+        raise ValueError("Không tạo được mẫu REP13 nào sau khi hiệu chuẩn.")
+
+    return Rep13Dataset(
+        X_rep=pd.concat(rep_chunks, ignore_index=True),
+        y=pd.concat(y_chunks, ignore_index=True),
+        groups=pd.concat(group_chunks, ignore_index=True),
+        metadata=pd.concat(meta_chunks, ignore_index=True),
+        audit=pd.DataFrame(audit_rows),
+    )

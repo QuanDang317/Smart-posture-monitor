@@ -1,24 +1,8 @@
 """
-Đánh giá chính thức trên holdout persons cho Smart Posture Monitor V03.
+Đánh giá chính thức trên holdout persons cho Smart Posture Monitor V03 (REP13).
 
 Cách chạy:
     python -m src.evaluate
-
-Input chính:
-    data/processed/features.csv
-    models/best_model.joblib
-    models/split_manifest.json
-    models/training_metadata.json
-
-Nguyên tắc rất quan trọng:
-- File này KHÔNG train lại model.
-- File này KHÔNG tune hyperparameter.
-- File này KHÔNG chọn lại model.
-- File này KHÔNG tạo split mới.
-
-Với model V03, dữ liệu trong CSV vẫn là RAW 29 features. Vì model đã được train
-trên Personal Baseline Delta, script sẽ dựng lại delta features cho holdout
-recordings trước khi predict.
 """
 
 from __future__ import annotations
@@ -51,8 +35,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.personal_calibration import build_delta_dataset_for_recordings
-from src.preprocessing import EXPECTED_CLASSES, ID_TO_LABEL, LABEL_TO_ID, prepare_dataset
+from src.preprocessing import EXPECTED_CLASSES, ID_TO_LABEL, LABEL_TO_ID, prepare_raw_dataset
+from src.representation_builder import RepresentationBuilder, build_rep13_dataset_for_recordings
 
 DEFAULT_DATA_PATH = PROJECT_ROOT / "data" / "processed" / "features.csv"
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "best_model.joblib"
@@ -180,35 +164,41 @@ def validate_dataset_hash(
 
 def validate_training_contract(
     model: Any,
-    feature_columns: list[str],
+    raw_feature_columns: list[str],
     training_metadata: dict[str, Any],
-) -> None:
+) -> list[str]:
     """
-    Đảm bảo model artifact tương thích với dataset hiện tại.
-
-    Những thứ cần khớp gồm feature names, số feature, label mapping và class
-    order. Đây là hàng rào chống dùng nhầm model cũ với schema mới.
+    Đảm bảo model artifact tương thích với schema RAW12 -> REP13 hiện tại.
+    Trả về danh sách REP13 feature columns theo đúng thứ tự lúc training.
     """
-    trained_features = training_metadata.get("feature_columns")
-    if not isinstance(trained_features, list):
-        raise ValueError("training_metadata.json thiếu feature_columns.")
+    trained_raw = training_metadata.get("raw_feature_names")
+    if isinstance(trained_raw, list) and [str(x) for x in trained_raw] != raw_feature_columns:
+        raise RuntimeError("RAW12 FEATURE SCHEMA MISMATCH giữa dataset và training metadata.")
 
-    trained_features = [str(x) for x in trained_features]
-    if feature_columns != trained_features:
-        raise RuntimeError("FEATURE SCHEMA MISMATCH giữa dataset và training metadata.")
+    trained_rep = (
+        training_metadata.get("rep_feature_names")
+        or training_metadata.get("feature_columns")
+    )
+    if not isinstance(trained_rep, list):
+        raise ValueError("training_metadata.json thiếu rep_feature_names/feature_columns.")
+
+    rep_features = [str(x) for x in trained_rep]
+    expected_rep = list(RepresentationBuilder.OUTPUT_FEATURE_NAMES)
+    if rep_features != expected_rep:
+        raise RuntimeError("REP13 FEATURE SCHEMA MISMATCH với RepresentationBuilder.")
 
     if training_metadata.get("n_features") is not None:
-        if int(training_metadata["n_features"]) != len(feature_columns):
+        if int(training_metadata["n_features"]) != len(rep_features):
             raise RuntimeError("n_features trong training metadata không khớp.")
 
     model_n_features = getattr(model, "n_features_in_", None)
-    if model_n_features is not None and int(model_n_features) != len(feature_columns):
-        raise RuntimeError("Model mong đợi số feature khác dataset hiện tại.")
+    if model_n_features is not None and int(model_n_features) != len(rep_features):
+        raise RuntimeError("Model mong đợi số feature khác REP13 (13).")
 
     model_feature_names = getattr(model, "feature_names_in_", None)
     if model_feature_names is not None:
-        if [str(x) for x in model_feature_names] != feature_columns:
-            raise RuntimeError("Feature names/order trong model không khớp dataset.")
+        if [str(x) for x in model_feature_names] != rep_features:
+            raise RuntimeError("Feature names/order trong model không khớp REP13.")
 
     metadata_mapping = training_metadata.get("label_to_id")
     if metadata_mapping is not None:
@@ -221,6 +211,8 @@ def validate_training_contract(
     if metadata_classes is not None:
         if [str(x) for x in metadata_classes] != list(EXPECTED_CLASSES):
             raise RuntimeError("CLASS ORDER MISMATCH.")
+
+    return rep_features
 
 
 # ============================================================
@@ -263,7 +255,7 @@ def build_locked_test_set(
         raise RuntimeError(f"Test persons không tồn tại trong dataset: {missing}")
 
     mask = groups.isin(test_persons)
-    X_test = prepared.X.loc[mask].copy()
+    X_test = prepared.X_raw.loc[mask].copy()
     y_test = prepared.y.loc[mask].copy()
     metadata_test = prepared.metadata.loc[mask].copy()
 
@@ -290,48 +282,38 @@ def build_locked_test_set(
     return X_test, y_test, metadata_test, test_persons
 
 
-def build_locked_test_delta_set(
+def build_locked_test_rep13_set(
     X_test_raw: pd.DataFrame,
     y_test_raw: pd.Series,
     metadata_test_raw: pd.DataFrame,
-    feature_columns: list[str],
     training_metadata: dict[str, Any],
 ) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame, pd.DataFrame]:
     """
-    Chuyển RAW holdout set thành Personal Baseline Delta nếu model là V03.
-
-    Calibration window của từng holdout recording được tạo từ chính các frame
-    `correct` của recording đó. Đây là protocol inference thật: người dùng mới
-    cung cấp calibration frames, sau đó model predict trên delta.
+    Chuyển RAW12 holdout set thành REP13 theo protocol V03.
     """
-    representation = str(training_metadata.get("representation", "raw"))
-    if representation != "personal_baseline_delta":
-        return X_test_raw, y_test_raw, metadata_test_raw, pd.DataFrame()
-
     calibration_samples = int(training_metadata.get("calibration_samples", 30))
-    delta = build_delta_dataset_for_recordings(
+    rep = build_rep13_dataset_for_recordings(
         X_raw=X_test_raw,
         y=y_test_raw,
         groups=metadata_test_raw["person_id"].astype(str),
         metadata=metadata_test_raw,
-        feature_columns=feature_columns,
         calibration_samples=calibration_samples,
         correct_label="correct",
     )
 
-    present_ids = set(int(x) for x in delta.y_delta.unique())
+    present_ids = set(int(x) for x in rep.y.unique())
     missing_ids = sorted(set(ID_TO_LABEL) - present_ids)
     if missing_ids:
         raise RuntimeError(
-            "Locked delta test set thieu class sau calibration: "
+            "Locked REP13 test set thiếu class sau calibration: "
             f"{[ID_TO_LABEL[class_id] for class_id in missing_ids]}"
         )
 
     return (
-        delta.X_delta,
-        delta.y_delta,
-        delta.metadata_delta,
-        delta.audit,
+        rep.X_rep,
+        rep.y,
+        rep.metadata,
+        rep.audit,
     )
 
 
@@ -657,10 +639,10 @@ def evaluate(
         allow_hash_mismatch=allow_hash_mismatch,
     )
 
-    print("[3/6] Loading dataset through src.preprocessing.prepare_dataset()...")
-    prepared = prepare_dataset(csv_path=data_path, excluded_persons=())
-    feature_columns = list(prepared.feature_columns)
-    validate_training_contract(model, feature_columns, training_metadata)
+    print("[3/6] Loading dataset through src.preprocessing.prepare_raw_dataset()...")
+    prepared = prepare_raw_dataset(csv_path=data_path, excluded_persons=())
+    raw_feature_columns = list(prepared.raw_feature_columns)
+    validate_training_contract(model, raw_feature_columns, training_metadata)
 
     print("[4/6] Reconstructing locked unseen-person test set...")
     X_test_raw, y_test_raw, metadata_test_raw, test_persons = build_locked_test_set(
@@ -673,12 +655,11 @@ def evaluate(
     print(f"      Raw test samples: {len(X_test_raw)}")
     print(f"      Recordings: {metadata_test_raw['recording_id'].nunique()}")
 
-    print("[4b/6] Building locked Personal Baseline Delta test set...")
-    X_test, y_test, metadata_test, calibration_audit = build_locked_test_delta_set(
+    print("[4b/6] Building locked REP13 test set...")
+    X_test, y_test, metadata_test, calibration_audit = build_locked_test_rep13_set(
         X_test_raw=X_test_raw,
         y_test_raw=y_test_raw,
         metadata_test_raw=metadata_test_raw,
-        feature_columns=feature_columns,
         training_metadata=training_metadata,
     )
     if not calibration_audit.empty:

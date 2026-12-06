@@ -6,13 +6,18 @@ python -m uvicorn app.app:app --reload
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import binascii
 import json
+import logging
+import os
 import sys
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import cv2
 import numpy as np
@@ -29,7 +34,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.inference import PostureInferenceEngine  # noqa: E402
+from src.inference import PostureInferenceEngine, PostureSessionState  # noqa: E402
+
+logger = logging.getLogger(__name__)
 
 MODEL_PATH = PROJECT_ROOT / "models" / "best_model.joblib"
 METADATA_PATH = PROJECT_ROOT / "models" / "training_metadata.json"
@@ -40,27 +47,44 @@ TEMPLATES_DIR = APP_DIR / "templates"
 INDEX_HTML_PATH = TEMPLATES_DIR / "index.html"
 STATIC_DIR = APP_DIR / "static"
 
+DEFAULT_ALLOWED_ORIGINS = "http://localhost:8000,http://127.0.0.1:8000"
+MAX_WS_FRAME_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+def get_allowed_origins() -> list[str]:
+    raw = os.environ.get("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS)
+    origins = [
+        origin.strip()
+        for origin in raw.split(",")
+        if origin.strip() and origin.strip() != "*"
+    ]
+    return origins or ["http://localhost:8000", "http://127.0.0.1:8000"]
+
+
 # ------------------------------------------------------------
 # 2. Engine Singleton & Lifespan Handler
 # ------------------------------------------------------------
 engine: Optional[PostureInferenceEngine] = None
+_engine_lock = threading.Lock()
 
 
 def get_engine() -> PostureInferenceEngine:
     global engine
     if engine is None:
-        engine = PostureInferenceEngine(
-            model_path=MODEL_PATH,
-            metadata_path=METADATA_PATH,
-            yolo_path=YOLO_MODEL_PATH,
-            calibration_samples=30,
-        )
+        with _engine_lock:
+            if engine is None:
+                engine = PostureInferenceEngine(
+                    model_path=MODEL_PATH,
+                    metadata_path=METADATA_PATH,
+                    yolo_path=YOLO_MODEL_PATH,
+                    calibration_samples=30,
+                )
     return engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Khởi tạo mô hình AI 1 lần duy nhất lúc bật server
+    # Initialize shared read-only model assets once on startup
     get_engine()
     yield
 
@@ -76,10 +100,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=get_allowed_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 # Frontend dependencies are vendored here so localhost keeps working offline.
@@ -88,6 +112,34 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 class AlertThresholdPayload(BaseModel):
     seconds: int
+
+
+def _decode_and_process_frame(
+    eng: PostureInferenceEngine,
+    session: PostureSessionState,
+    img_data: str,
+) -> Optional[dict[str, Any]]:
+    payload = img_data.split(",", 1)[1] if "," in img_data else img_data
+    try:
+        img_bytes = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+
+    if not img_bytes or len(img_bytes) > MAX_WS_FRAME_BYTES:
+        return None
+
+    np_arr = np.frombuffer(img_bytes, dtype=np.uint8)
+    frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+    if frame is None:
+        return None
+
+    processing_started = time.perf_counter()
+    result = eng.process_frame(frame, session=session)
+    result["server_processing_ms"] = round(
+        (time.perf_counter() - processing_started) * 1000.0,
+        1,
+    )
+    return result
 
 
 # ------------------------------------------------------------
@@ -149,22 +201,38 @@ async def get_system_info():
 @app.websocket("/ws/stream")
 async def websocket_stream(websocket: WebSocket):
     eng = get_engine()
+    session = eng.create_session()
     await websocket.accept()
     try:
         while True:
             data = await websocket.receive_text()
+            if len(data.encode("utf-8")) > MAX_WS_FRAME_BYTES:
+                await websocket.send_json({
+                    "status": "ERROR",
+                    "code": "PAYLOAD_TOO_LARGE",
+                    "message": "Frame payload exceeds maximum allowed size (2 MB).",
+                })
+                continue
+
             client_time = None
             try:
                 msg = json.loads(data)
+                if not isinstance(msg, dict):
+                    await websocket.send_json({
+                        "status": "ERROR",
+                        "code": "INVALID_PAYLOAD",
+                        "message": "Invalid WebSocket message payload.",
+                    })
+                    continue
 
-                # 1.Lấy mốc thời gian client gửi lên
+                # 1. Lấy mốc thời gian client gửi lên
                 client_time = msg.get("client_time")
 
-                # Bắt tín hiệu Calibration từ frontend (khi ấn nút hoặc ấn phím C)
+                # Bắt tín hiệu điều khiển phiên từ frontend
                 action = msg.get("action", "")
                 if action:
                     if action == "calibrate":
-                        eng.start_calibration()
+                        session.start_calibration()
                         await websocket.send_json({
                             "status": "CALIBRATING",
                             "message": "Đang bắt đầu thu thập mốc chuẩn cá nhân...",
@@ -172,17 +240,40 @@ async def websocket_stream(websocket: WebSocket):
                             "calibration_progress": 0.0,
                         })
                     elif action == "reset_calibration":
-                        eng.reset_calibration()
+                        session.reset_calibration()
                         await websocket.send_json({
                             "status": "CALIBRATION_REQUIRED",
                             "message": "Đã xóa mốc chuẩn cá nhân",
                             "calibrated": False,
                             "calibration_progress": 0.0,
                         })
+                    elif action == "reset_session":
+                        session.reset_session()
+                        await websocket.send_json({
+                            "status": "OK",
+                            "message": "Session reset successful",
+                            "stats": session.stats.to_dict(),
+                        })
+                    elif action == "set_alert_threshold":
+                        try:
+                            seconds = session.set_alert_threshold(float(msg.get("seconds", 2)))
+                        except (TypeError, ValueError):
+                            await websocket.send_json({
+                                "status": "ERROR",
+                                "code": "INVALID_PAYLOAD",
+                                "message": "Invalid alert threshold value.",
+                            })
+                            continue
+                        await websocket.send_json({
+                            "status": "OK",
+                            "seconds": seconds,
+                            "message": f"Cảnh báo sau {seconds} giây",
+                        })
                     else:
                         await websocket.send_json({
                             "status": "ERROR",
-                            "message": f"Unknown action: {action}",
+                            "code": "UNKNOWN_ACTION",
+                            "message": "Unsupported WebSocket action.",
                         })
                     # Action-only messages are not image frames.
                     continue
@@ -191,38 +282,44 @@ async def websocket_stream(websocket: WebSocket):
                 if not isinstance(img_data, str) or not img_data.strip():
                     await websocket.send_json({
                         "status": "ERROR",
+                        "code": "MISSING_IMAGE",
                         "message": "Missing image data",
                         "client_time": client_time,
                     })
                     continue
 
-                if "," in img_data:
-                    img_data = img_data.split(",", 1)[1]
-                img_bytes = base64.b64decode(img_data)
-                np_arr = np.frombuffer(img_bytes, dtype=np.uint8)
-                frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
+                result = await asyncio.to_thread(
+                    _decode_and_process_frame,
+                    eng,
+                    session,
+                    img_data,
+                )
 
-                if frame is not None:
-                    processing_started = time.perf_counter()
-                    result = eng.process_frame(frame)
-                    result["server_processing_ms"] = round(
-                        (time.perf_counter() - processing_started) * 1000.0,
-                        1,
-                    )
-
-                    # 2.Gắn ngược lại client_time vào kết quả trước khi gửi đi
+                if result is not None:
+                    # 2. Gắn ngược lại client_time vào kết quả trước khi gửi đi
                     if client_time is not None:
                         result["client_time"] = client_time
-
                     await websocket.send_json(result)
                 else:
                     await websocket.send_json({
                         "status": "ERROR",
+                        "code": "DECODE_FAILED",
                         "message": "Frame decode failed",
                         "client_time": client_time,
                     })
-            except Exception as inner_e:
-                error_result = {"status": "ERROR", "message": str(inner_e)}
+            except json.JSONDecodeError:
+                await websocket.send_json({
+                    "status": "ERROR",
+                    "code": "INVALID_PAYLOAD",
+                    "message": "Invalid JSON message.",
+                })
+            except Exception:
+                logger.exception("Unhandled error processing WebSocket message")
+                error_result: dict[str, Any] = {
+                    "status": "ERROR",
+                    "code": "PROCESSING_ERROR",
+                    "message": "Unable to process frame.",
+                }
                 if client_time is not None:
                     error_result["client_time"] = client_time
                 await websocket.send_json(error_result)

@@ -1,33 +1,32 @@
 # =========================
 # Computer Vision / AI
 # =========================
-ultralytics
-opencv-python
-numpy
+ultralytics==8.4.164
+opencv-python==4.12.0.88
+numpy==2.2.6
 
 # =========================
 # Machine Learning
 # =========================
-scikit-learn
-joblib
-xgboost
-pandas
+scikit-learn==1.9.1
+joblib==1.5.3
+pandas==3.0.0
 
 # =========================
 # Web Application
 # =========================
-fastapi
-uvicorn[standard]
-pydantic
+fastapi==0.141.1
+uvicorn==0.53.0
+websockets==16.1.1
+pydantic==2.13.5
 
 # =========================
 # Training / Evaluation
 # =========================
-matplotlib
-imbalanced-learn
+matplotlib==3.10.7
 
 # =========================
-# Development / Notebook
+# Development / Testing
 # =========================
-ipykernel
-pytest
+pytest==9.2.0
+httpx==0.28.1

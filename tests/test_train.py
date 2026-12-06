@@ -2,71 +2,90 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.preprocessing import EXPECTED_FEATURE_COLUMNS, PreparedDataset
-from src import train
+from src import evaluate, train
+from src.preprocessing import (
+    EXPECTED_CLASSES,
+    LABEL_TO_ID,
+    RAW_FEATURE_COLUMNS,
+    PreparedRawDataset,
+)
 
 
-def _fake_prepared_dataset() -> PreparedDataset:
+def _fake_prepared_raw_dataset(cal_samples: int = 3) -> PreparedRawDataset:
     rows = []
-    labels = ["correct", "forward_slouch", "lean_left", "lean_right"]
     persons = ["person01", "person02", "person03", "person04", "person05"]
+    frame_idx = 0
 
     for person_index, person_id in enumerate(persons):
-        for label_index, label in enumerate(labels):
+        # Provide enough `correct` frames for calibration + scored frames
+        for _ in range(cal_samples + 1):
             values = {
-                feature: float(person_index * 10 + label_index + feature_index / 100)
-                for feature_index, feature in enumerate(EXPECTED_FEATURE_COLUMNS)
+                feature: float(person_index + 50.0 + feature_index / 100.0)
+                for feature_index, feature in enumerate(RAW_FEATURE_COLUMNS)
             }
             rows.append(
                 {
-                    "image_path": f"data/raw/{label}/{person_id}_session01/frame_{label_index:04d}.jpg",
+                    "image_path": f"data/raw/correct/{person_id}_session01/frame_{frame_idx:04d}.jpg",
+                    "session_id": "session01",
+                    "person_id": person_id,
+                    "recording_id": f"{person_id}__session01",
+                    "label": "correct",
+                    "frame_index": frame_idx,
+                    **values,
+                }
+            )
+            frame_idx += 1
+
+        for label_index, label in enumerate(EXPECTED_CLASSES[1:], start=1):
+            values = {
+                feature: float(person_index + 50.0 + label_index * 2.0 + feature_index / 100.0)
+                for feature_index, feature in enumerate(RAW_FEATURE_COLUMNS)
+            }
+            rows.append(
+                {
+                    "image_path": f"data/raw/{label}/{person_id}_session01/frame_{frame_idx:04d}.jpg",
                     "session_id": "session01",
                     "person_id": person_id,
                     "recording_id": f"{person_id}__session01",
                     "label": label,
+                    "frame_index": frame_idx,
                     **values,
                 }
             )
+            frame_idx += 1
 
     df = pd.DataFrame(rows)
-    X = df[EXPECTED_FEATURE_COLUMNS].copy()
-    y = df["label"].map(
-        {
-            "correct": 0,
-            "forward_slouch": 1,
-            "lean_left": 2,
-            "lean_right": 3,
-        }
-    ).astype(int)
+    X_raw = df[list(RAW_FEATURE_COLUMNS)].copy()
+    y = df["label"].map(LABEL_TO_ID).astype(int)
     groups = df["person_id"].astype(str)
     metadata = df[
-        ["image_path", "session_id", "person_id", "recording_id", "label"]
+        ["image_path", "session_id", "person_id", "recording_id", "label", "frame_index"]
     ].copy()
 
-    return PreparedDataset(
+    return PreparedRawDataset(
         df=df,
-        X=X,
+        X_raw=X_raw,
         y=y,
         groups=groups,
         metadata=metadata,
-        feature_columns=list(EXPECTED_FEATURE_COLUMNS),
+        raw_feature_columns=list(RAW_FEATURE_COLUMNS),
     )
 
 
-def test_build_model_uses_final_xgboost_params() -> None:
-    model = train.build_model()
-    params = model.get_params()
+def test_build_model_uses_v03_svm_rbf_pipeline() -> None:
+    pipeline = train.build_model()
+    assert "scale" in pipeline.named_steps
+    assert "model" in pipeline.named_steps
 
-    for name, value in train.XGB_PARAMS.items():
-        assert params[name] == value
-
-    assert params["objective"] == "multi:softprob"
-    assert params["num_class"] == 4
-    assert params["random_state"] == train.RANDOM_STATE
+    svc_params = pipeline.named_steps["model"].get_params()
+    for name, value in train.SVM_PARAMS.items():
+        assert svc_params[name] == value
+    assert svc_params["kernel"] == "rbf"
+    assert svc_params["random_state"] == train.RANDOM_STATE
 
 
 def test_create_or_load_person_split_has_no_leakage(tmp_path: Path) -> None:
-    prepared = _fake_prepared_dataset()
+    prepared = _fake_prepared_raw_dataset(cal_samples=3)
     split = train.create_or_load_person_split(
         prepared=prepared,
         dataset_sha256="fake-sha",
@@ -82,7 +101,39 @@ def test_create_or_load_person_split_has_no_leakage(tmp_path: Path) -> None:
     assert test_persons
     assert train_persons.isdisjoint(test_persons)
     assert train_recordings.isdisjoint(test_recordings)
-    assert len(split.train_indices) + len(split.test_indices) == len(prepared.X)
+    assert len(split.train_indices) + len(split.test_indices) == len(prepared.X_raw)
+
+
+def test_build_rep13_split_and_contract_validation(tmp_path: Path) -> None:
+    prepared = _fake_prepared_raw_dataset(cal_samples=3)
+    split = train.create_or_load_person_split(
+        prepared=prepared,
+        dataset_sha256="fake-sha",
+        split_manifest_path=tmp_path / "split_manifest.json",
+    )
+    raw_split = train.slice_raw_split(prepared, split)
+    rep_split = train.build_rep13_split(raw_split, calibration_samples=3)
+
+    assert rep_split.X_rep.shape[1] == 13
+    assert list(rep_split.X_rep.columns) == train.REP_FEATURE_COLUMNS
+    assert (rep_split.calibration_audit["removed_samples"] == 3).all()
+
+    model = train.build_model()
+    model.fit(rep_split.X_rep, rep_split.y_rep)
+    metadata = train.build_training_metadata(
+        prepared=prepared,
+        raw_split=raw_split,
+        rep_split=rep_split,
+        split_manifest=split.manifest,
+        dataset_sha256="fake-sha",
+    )
+
+    validated = evaluate.validate_training_contract(
+        model=model,
+        raw_feature_columns=list(RAW_FEATURE_COLUMNS),
+        training_metadata=metadata,
+    )
+    assert validated == train.REP_FEATURE_COLUMNS
 
 
 def test_canonical_calibration_audit_columns() -> None:
@@ -97,14 +148,13 @@ def test_canonical_calibration_audit_columns() -> None:
                 "remaining_correct": 10,
                 "remaining_total": 70,
                 "baseline_created": True,
-                "order_source": "image_path_frame_index",
+                "order_source": "frame_index",
                 "skip_reason": "",
             }
         ]
     )
 
     canonical = train._canonical_calibration_audit(audit)
-
     assert canonical.loc[0, "removed_samples"] == 30
     assert canonical.loc[0, "remaining_samples"] == 70
     assert list(canonical.columns) == [

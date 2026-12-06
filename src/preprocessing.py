@@ -37,6 +37,8 @@ LABEL_TO_ID = {
     "lean_right": 3,
 }
 
+ID_TO_LABEL = {label_id: label for label, label_id in LABEL_TO_ID.items()}
+
 # FeatureExtractor là single source of truth cho schema RAW12.
 RAW_FEATURE_COLUMNS = tuple(FeatureExtractor.FEATURE_NAMES)
 RAW_FEATURE_COUNT = len(RAW_FEATURE_COLUMNS)

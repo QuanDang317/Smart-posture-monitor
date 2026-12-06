@@ -4,31 +4,16 @@ Canonical training entry point cho Smart Posture Monitor V03.
 Run:
     python -m src.train
 
-Vai trò của file này là production training, không phải research notebook.
-Notebook `notebooks/02_training_experiments.ipynb` chịu trách nhiệm thử nhiều
-model, thử imbalance strategy và tune hyperparameter. `train.py` chỉ tái tạo
-winner đã chốt:
-
-    Personal Baseline Delta + XGBoost + imbalance_strategy="none"
-
-Luồng chính:
-    RAW features.csv
-        -> prepare_dataset()
-        -> person-based holdout split
-        -> Personal Baseline Delta cho train recordings
-        -> fit final XGBoost
-        -> save best_model + metadata + split manifest + calibration config
-
-Holdout test persons chỉ được khóa trong manifest. File này không predict hoặc
-tính metric trên holdout test; evaluation riêng nằm ở `src.evaluate`.
+Tái tạo winner đã chốt ở V03:
+    RAW12 + PersonalCalibration (30 samples) -> REP13 + SVM RBF
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import sys
-import argparse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,22 +23,27 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.model_selection import GroupShuffleSplit
-from xgboost import XGBClassifier
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.personal_calibration import (  # noqa: E402
-    DeltaDataset,
-    build_delta_dataset_for_recordings,
-)
 from src.preprocessing import (  # noqa: E402
     EXPECTED_CLASSES,
     ID_TO_LABEL,
     LABEL_TO_ID,
-    PreparedDataset,
-    prepare_dataset,
+    RAW_FEATURE_COLUMNS,
+    RAW_FEATURE_COUNT,
+    PreparedRawDataset,
+    prepare_raw_dataset,
+)
+from src.representation_builder import (  # noqa: E402
+    Rep13Dataset,
+    RepresentationBuilder,
+    build_rep13_dataset_for_recordings,
 )
 
 
@@ -64,26 +54,23 @@ from src.preprocessing import (  # noqa: E402
 RANDOM_STATE = 42
 TEST_SIZE = 0.20
 CALIBRATION_SAMPLES = 30
-EXPECTED_FEATURE_COUNT = 29
+EXPECTED_RAW_FEATURE_COUNT = RAW_FEATURE_COUNT
+EXPECTED_REP_FEATURE_COUNT = len(RepresentationBuilder.OUTPUT_FEATURE_NAMES)
+REP_FEATURE_COLUMNS = list(RepresentationBuilder.OUTPUT_FEATURE_NAMES)
 
 VERSION = "V03"
-REPRESENTATION = "personal_baseline_delta"
-MODEL_NAME = "XGBoost Tuned"
-IMBALANCE_STRATEGY = "none"
+REPRESENTATION = "REP13"
+MODEL_NAME = "SVM_RBF"
+IMBALANCE_STRATEGY = "class_weight=balanced"
 
-EXPERIMENT_CV_MACRO_F1_MEAN = 0.688936
-EXPERIMENT_CV_MACRO_F1_STD = 0.140001
+EXPERIMENT_CV_MACRO_F1_MEAN = 0.919948
+EXPERIMENT_CV_MACRO_F1_STD = 0.110044
 
-XGB_PARAMS = {
-    "n_estimators": 200,
-    "max_depth": 6,
-    "learning_rate": 0.02,
-    "subsample": 1.0,
-    "colsample_bytree": 1.0,
-    "min_child_weight": 1,
-    "gamma": 0,
-    "reg_alpha": 0,
-    "reg_lambda": 5,
+SVM_PARAMS = {
+    "C": 1,
+    "gamma": 0.01,
+    "class_weight": "balanced",
+    "probability": True,
 }
 
 DATA_PATH = PROJECT_ROOT / "data" / "processed" / "features.csv"
@@ -117,11 +104,11 @@ class RawSplit:
 
 
 @dataclass
-class DeltaPreparedSplit:
-    X_delta: pd.DataFrame
-    y_delta: pd.Series
-    groups_delta: pd.Series
-    metadata_delta: pd.DataFrame
+class Rep13PreparedSplit:
+    X_rep: pd.DataFrame
+    y_rep: pd.Series
+    groups_rep: pd.Series
+    metadata_rep: pd.DataFrame
     calibration_audit: pd.DataFrame
 
 
@@ -195,21 +182,21 @@ def print_table(title: str, frame: pd.DataFrame) -> None:
 # Dataset and split
 # ============================================================
 
-def load_training_data(data_path: Path = DATA_PATH) -> tuple[PreparedDataset, str]:
+def load_training_data(data_path: Path = DATA_PATH) -> tuple[PreparedRawDataset, str]:
     if not data_path.is_file():
         raise FileNotFoundError(f"Không tìm thấy dataset: {data_path}")
 
-    prepared = prepare_dataset(csv_path=data_path, excluded_persons=())
+    prepared = prepare_raw_dataset(csv_path=data_path, excluded_persons=())
     dataset_sha256 = sha256_file(data_path)
 
-    feature_columns = list(prepared.feature_columns)
-    if len(feature_columns) != EXPECTED_FEATURE_COUNT:
+    feature_columns = list(prepared.raw_feature_columns)
+    if len(feature_columns) != EXPECTED_RAW_FEATURE_COUNT:
         raise RuntimeError(
-            f"Expected {EXPECTED_FEATURE_COUNT} features, "
+            f"Expected {EXPECTED_RAW_FEATURE_COUNT} RAW features, "
             f"nhưng nhận được {len(feature_columns)}."
         )
-    if prepared.X.shape[1] != EXPECTED_FEATURE_COUNT:
-        raise RuntimeError(f"X_raw phải có {EXPECTED_FEATURE_COUNT} features.")
+    if prepared.X_raw.shape[1] != EXPECTED_RAW_FEATURE_COUNT:
+        raise RuntimeError(f"X_raw phải có {EXPECTED_RAW_FEATURE_COUNT} features.")
 
     return prepared, dataset_sha256
 
@@ -220,7 +207,7 @@ def _indices_for_persons(groups: pd.Series, persons: list[str]) -> np.ndarray:
 
 
 def _build_split_manifest(
-    prepared: PreparedDataset,
+    prepared: PreparedRawDataset,
     train_indices: np.ndarray,
     test_indices: np.ndarray,
     dataset_sha256: str,
@@ -269,7 +256,7 @@ def _build_split_manifest(
 
 
 def _manifest_is_compatible(
-    prepared: PreparedDataset,
+    prepared: PreparedRawDataset,
     dataset_sha256: str,
     manifest: dict[str, Any],
 ) -> bool:
@@ -292,7 +279,7 @@ def _manifest_is_compatible(
     test_indices = _indices_for_persons(prepared.groups, test_persons)
     if len(train_indices) == 0 or len(test_indices) == 0:
         return False
-    if len(train_indices) + len(test_indices) != len(prepared.X):
+    if len(train_indices) + len(test_indices) != len(prepared.X_raw):
         return False
 
     expected_train = manifest.get("train_samples")
@@ -324,7 +311,7 @@ def _manifest_is_compatible(
 
 
 def create_or_load_person_split(
-    prepared: PreparedDataset,
+    prepared: PreparedRawDataset,
     dataset_sha256: str,
     split_manifest_path: Path = SPLIT_MANIFEST_PATH,
 ) -> SplitData:
@@ -359,7 +346,7 @@ def create_or_load_person_split(
         random_state=RANDOM_STATE,
     )
     train_indices, test_indices = next(
-        splitter.split(prepared.X, prepared.y, groups=groups)
+        splitter.split(prepared.X_raw, prepared.y, groups=groups)
     )
     manifest = _build_split_manifest(
         prepared=prepared,
@@ -376,8 +363,8 @@ def create_or_load_person_split(
     )
 
 
-def slice_raw_split(prepared: PreparedDataset, split: SplitData) -> RawSplit:
-    X_raw = prepared.X.reset_index(drop=True)
+def slice_raw_split(prepared: PreparedRawDataset, split: SplitData) -> RawSplit:
+    X_raw = prepared.X_raw.reset_index(drop=True)
     y = prepared.y.reset_index(drop=True)
     groups = prepared.groups.reset_index(drop=True).astype(str)
     metadata = prepared.metadata.reset_index(drop=True)
@@ -395,7 +382,7 @@ def slice_raw_split(prepared: PreparedDataset, split: SplitData) -> RawSplit:
 
 
 # ============================================================
-# Delta construction and model
+# REP13 construction and model
 # ============================================================
 
 def _canonical_calibration_audit(audit: pd.DataFrame) -> pd.DataFrame:
@@ -420,65 +407,59 @@ def _canonical_calibration_audit(audit: pd.DataFrame) -> pd.DataFrame:
     return result[columns]
 
 
-def build_delta_split(
+def build_rep13_split(
     raw_split: RawSplit,
-    feature_columns: list[str],
     calibration_samples: int = CALIBRATION_SAMPLES,
-) -> DeltaPreparedSplit:
-    delta: DeltaDataset = build_delta_dataset_for_recordings(
+) -> Rep13PreparedSplit:
+    rep: Rep13Dataset = build_rep13_dataset_for_recordings(
         X_raw=raw_split.X_train_raw,
         y=raw_split.y_train_raw,
         groups=raw_split.groups_train_raw,
         metadata=raw_split.metadata_train_raw,
-        feature_columns=feature_columns,
         calibration_samples=calibration_samples,
         correct_label="correct",
     )
 
-    audit = _canonical_calibration_audit(delta.audit)
-    validate_delta_split(delta, feature_columns)
+    audit = _canonical_calibration_audit(rep.audit)
+    validate_rep13_split(rep, REP_FEATURE_COLUMNS)
 
-    return DeltaPreparedSplit(
-        X_delta=delta.X_delta,
-        y_delta=delta.y_delta,
-        groups_delta=delta.groups_delta,
-        metadata_delta=delta.metadata_delta,
+    return Rep13PreparedSplit(
+        X_rep=rep.X_rep,
+        y_rep=rep.y,
+        groups_rep=rep.groups,
+        metadata_rep=rep.metadata,
         calibration_audit=audit,
     )
 
 
-def validate_delta_split(delta: DeltaDataset, feature_columns: list[str]) -> None:
+def validate_rep13_split(rep: Rep13Dataset, feature_columns: list[str]) -> None:
     if not (
-        len(delta.X_delta)
-        == len(delta.y_delta)
-        == len(delta.groups_delta)
-        == len(delta.metadata_delta)
+        len(rep.X_rep)
+        == len(rep.y)
+        == len(rep.groups)
+        == len(rep.metadata)
     ):
-        raise RuntimeError("X/y/groups/metadata của delta split không align.")
+        raise RuntimeError("X/y/groups/metadata của REP13 split không align.")
 
-    if delta.X_delta.shape[1] != EXPECTED_FEATURE_COUNT:
+    if rep.X_rep.shape[1] != EXPECTED_REP_FEATURE_COUNT:
         raise RuntimeError(
-            f"X_delta phải có {EXPECTED_FEATURE_COUNT} features, "
-            f"nhưng nhận được {delta.X_delta.shape[1]}."
+            f"X_rep phải có {EXPECTED_REP_FEATURE_COUNT} features, "
+            f"nhưng nhận được {rep.X_rep.shape[1]}."
         )
-    if list(delta.X_delta.columns) != list(feature_columns):
-        raise RuntimeError("Feature order trong X_delta không khớp feature_columns.")
-    if not np.isfinite(delta.X_delta.to_numpy(dtype=float)).all():
-        raise RuntimeError("X_delta chứa NaN hoặc Infinity.")
+    if list(rep.X_rep.columns) != list(feature_columns):
+        raise RuntimeError("Feature order trong X_rep không khớp REP13.")
+    if not np.isfinite(rep.X_rep.to_numpy(dtype=float)).all():
+        raise RuntimeError("X_rep chứa NaN hoặc Infinity.")
 
-    assert_all_classes_present("Delta train dataset", delta.y_delta)
+    assert_all_classes_present("REP13 train dataset", rep.y)
 
 
-def build_model() -> XGBClassifier:
-    # XGBoost là tree-based model, nên production pipeline không cần StandardScaler.
-    return XGBClassifier(
-        objective="multi:softprob",
-        num_class=len(EXPECTED_CLASSES),
-        eval_metric="mlogloss",
-        random_state=RANDOM_STATE,
-        n_jobs=1,
-        tree_method="hist",
-        **XGB_PARAMS,
+def build_model() -> Pipeline:
+    return Pipeline(
+        steps=[
+            ("scale", StandardScaler()),
+            ("model", SVC(random_state=RANDOM_STATE, **SVM_PARAMS)),
+        ]
     )
 
 
@@ -487,16 +468,16 @@ def build_model() -> XGBClassifier:
 # ============================================================
 
 def build_training_metadata(
-    prepared: PreparedDataset,
+    prepared: PreparedRawDataset,
     raw_split: RawSplit,
-    delta_split: DeltaPreparedSplit,
+    rep_split: Rep13PreparedSplit,
     split_manifest: dict[str, Any],
     dataset_sha256: str,
 ) -> dict[str, Any]:
     calibration_samples_removed = int(
-        delta_split.calibration_audit["removed_samples"].sum()
+        rep_split.calibration_audit["removed_samples"].sum()
     )
-    best_params = dict(XGB_PARAMS)
+    best_params = {f"model__{k}": v for k, v in SVM_PARAMS.items()}
 
     return {
         "version": VERSION,
@@ -504,31 +485,33 @@ def build_training_metadata(
         "feature_mode": REPRESENTATION,
         "model_name": MODEL_NAME,
         "imbalance_strategy": IMBALANCE_STRATEGY,
-        "resampling_method": None,
         "calibration_samples": CALIBRATION_SAMPLES,
         "baseline_statistic": "median",
         "baseline_scope": "recording_id",
-        "feature_count": EXPECTED_FEATURE_COUNT,
-        "n_features": EXPECTED_FEATURE_COUNT,
-        "feature_columns": list(prepared.feature_columns),
+        "raw_feature_names": list(RAW_FEATURE_COLUMNS),
+        "rep_feature_names": list(REP_FEATURE_COLUMNS),
+        "feature_columns": list(REP_FEATURE_COLUMNS),
+        "n_raw_features": EXPECTED_RAW_FEATURE_COUNT,
+        "n_rep_features": EXPECTED_REP_FEATURE_COUNT,
+        "n_features": EXPECTED_REP_FEATURE_COUNT,
         "classes": list(EXPECTED_CLASSES),
+        "class_mapping": LABEL_TO_ID,
         "label_to_id": LABEL_TO_ID,
         "id_to_label": {str(key): value for key, value in ID_TO_LABEL.items()},
-        "best_params": best_params,
-        "xgb_params": best_params,
+        "hyperparameters": best_params,
         "experiment_cv_macro_f1_mean": EXPERIMENT_CV_MACRO_F1_MEAN,
         "experiment_cv_macro_f1_std": EXPERIMENT_CV_MACRO_F1_STD,
         "train_persons": split_manifest["train_persons"],
         "test_persons": split_manifest["test_persons"],
         "train_recordings": split_manifest["train_recording_ids"],
         "test_recordings": split_manifest["test_recording_ids"],
-        "n_raw_samples": int(len(prepared.X)),
+        "n_raw_samples": int(len(prepared.X_raw)),
         "raw_train_samples": int(len(raw_split.X_train_raw)),
         "raw_test_samples": int(len(raw_split.X_test_raw)),
         "calibration_samples_removed": calibration_samples_removed,
-        "delta_train_samples": int(len(delta_split.X_delta)),
+        "rep13_train_samples": int(len(rep_split.X_rep)),
         "raw_class_distribution": encoded_class_counts(raw_split.y_train_raw),
-        "delta_class_distribution": encoded_class_counts(delta_split.y_delta),
+        "rep13_class_distribution": encoded_class_counts(rep_split.y_rep),
         "dataset_path": str(DATA_PATH.relative_to(PROJECT_ROOT)),
         "dataset_sha256": dataset_sha256,
         "random_state": RANDOM_STATE,
@@ -540,16 +523,19 @@ def build_training_metadata(
 def build_calibration_config() -> dict[str, Any]:
     return {
         "version": VERSION,
-        "feature_mode": REPRESENTATION,
-        "feature_count": EXPECTED_FEATURE_COUNT,
-        "baseline_statistic": "median",
-        "baseline_scope": "recording_id",
+        "representation": REPRESENTATION,
         "calibration_samples": CALIBRATION_SAMPLES,
+        "baseline_scope": "recording_id",
+        "sample_label": "correct",
+        "selection": "first_30_valid_correct_sorted_by_frame_index",
+        "exclude_calibration_frames_from_ml": True,
+        "non_angle_statistic": "median",
+        "angle_statistic": "circular_median_like",
     }
 
 
 def save_training_artifacts(
-    model: XGBClassifier,
+    model: Pipeline,
     split_manifest: dict[str, Any],
     training_metadata: dict[str, Any],
     calibration_config: dict[str, Any],
@@ -565,19 +551,19 @@ def save_training_artifacts(
     calibration_audit.to_csv(CALIBRATION_AUDIT_PATH, index=False)
 
 
-def reload_smoke_test(model: XGBClassifier, X_train_delta: pd.DataFrame) -> np.ndarray:
+def reload_smoke_test(model: Pipeline, X_train_rep: pd.DataFrame) -> np.ndarray:
     loaded_model = joblib.load(MODEL_PATH)
     if not hasattr(loaded_model, "predict"):
         raise RuntimeError("Loaded model không có method predict().")
 
     model_n_features = getattr(loaded_model, "n_features_in_", None)
-    if model_n_features is not None and int(model_n_features) != EXPECTED_FEATURE_COUNT:
+    if model_n_features is not None and int(model_n_features) != EXPECTED_REP_FEATURE_COUNT:
         raise RuntimeError(
             f"Loaded model expected {model_n_features} features, "
-            f"không phải {EXPECTED_FEATURE_COUNT}."
+            f"không phải {EXPECTED_REP_FEATURE_COUNT}."
         )
 
-    smoke_X = X_train_delta.iloc[:10].copy()
+    smoke_X = X_train_rep.iloc[:10].copy()
     original_predictions = np.asarray(model.predict(smoke_X), dtype=int)
     loaded_predictions = np.asarray(loaded_model.predict(smoke_X), dtype=int)
     if not np.array_equal(original_predictions, loaded_predictions):
@@ -594,7 +580,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Train canonical Smart Posture Monitor V03 model "
-            "(Personal Baseline Delta + XGBoost)."
+            "(RAW12 + PersonalCalibration -> REP13 + SVM RBF)."
         )
     )
     return parser.parse_args()
@@ -607,11 +593,10 @@ def main() -> None:
     print("SMART POSTURE MONITOR V03 - CANONICAL TRAINING")
     print("=" * 72)
 
-    print("[1/7] Loading RAW dataset through prepare_dataset()...")
+    print("[1/7] Loading RAW12 dataset through prepare_raw_dataset()...")
     prepared, dataset_sha256 = load_training_data(DATA_PATH)
-    feature_columns = list(prepared.feature_columns)
-    print(f"      Raw samples: {len(prepared.X)}")
-    print(f"      Features: {len(feature_columns)}")
+    print(f"      Raw samples: {len(prepared.X_raw)}")
+    print(f"      RAW features: {len(prepared.raw_feature_columns)}")
     print(f"      Dataset SHA256: {dataset_sha256}")
 
     print("[2/7] Creating or reusing person-based holdout split...")
@@ -623,25 +608,24 @@ def main() -> None:
     print(f"      Train persons: {split.manifest['train_persons']}")
     print(f"      Test persons: {split.manifest['test_persons']}")
 
-    print("[3/7] Building Personal Baseline Delta train split...")
-    delta_split = build_delta_split(
+    print("[3/7] Building REP13 train split...")
+    rep_split = build_rep13_split(
         raw_split=raw_split,
-        feature_columns=feature_columns,
         calibration_samples=CALIBRATION_SAMPLES,
     )
-    calibration_removed = int(delta_split.calibration_audit["removed_samples"].sum())
+    calibration_removed = int(rep_split.calibration_audit["removed_samples"].sum())
     print(f"      Calibration samples removed: {calibration_removed}")
-    print(f"      Delta train samples: {len(delta_split.X_delta)}")
+    print(f"      REP13 train samples: {len(rep_split.X_rep)}")
 
-    print("[4/7] Fitting final XGBoost winner...")
+    print("[4/7] Fitting final SVM RBF pipeline...")
     model = build_model()
-    model.fit(delta_split.X_delta, delta_split.y_delta)
+    model.fit(rep_split.X_rep, rep_split.y_rep)
 
     print("[5/7] Saving model and metadata artifacts...")
     training_metadata = build_training_metadata(
         prepared=prepared,
         raw_split=raw_split,
-        delta_split=delta_split,
+        rep_split=rep_split,
         split_manifest=split.manifest,
         dataset_sha256=dataset_sha256,
     )
@@ -651,15 +635,15 @@ def main() -> None:
         split_manifest=split.manifest,
         training_metadata=training_metadata,
         calibration_config=calibration_config,
-        calibration_audit=delta_split.calibration_audit,
+        calibration_audit=rep_split.calibration_audit,
     )
 
-    print("[6/7] Reload smoke test on train delta samples...")
-    smoke_predictions = reload_smoke_test(model, delta_split.X_delta)
+    print("[6/7] Reload smoke test on train REP13 samples...")
+    smoke_predictions = reload_smoke_test(model, rep_split.X_rep)
 
     print("[7/7] Training summary...")
     print_table("Raw train class distribution", pd.Series(training_metadata["raw_class_distribution"]).rename_axis("label").reset_index(name="samples"))
-    print_table("Delta train class distribution", pd.Series(training_metadata["delta_class_distribution"]).rename_axis("label").reset_index(name="samples"))
+    print_table("REP13 train class distribution", pd.Series(training_metadata["rep13_class_distribution"]).rename_axis("label").reset_index(name="samples"))
 
     print("\nArtifacts")
     print("---------")
@@ -673,8 +657,7 @@ def main() -> None:
     print("-----------")
     print(f"Representation     : {REPRESENTATION}")
     print(f"Model              : {MODEL_NAME}")
-    print(f"Imbalance strategy : {IMBALANCE_STRATEGY}")
-    print(f"XGBoost params     : {XGB_PARAMS}")
+    print(f"SVM params         : {SVM_PARAMS}")
     print(f"Experiment CV F1   : {EXPERIMENT_CV_MACRO_F1_MEAN:.6f} +/- {EXPERIMENT_CV_MACRO_F1_STD:.6f}")
     print(f"Smoke predictions  : {smoke_predictions.tolist()}")
     print("\nHoldout test persons were NOT used for prediction or scoring in train.py.")

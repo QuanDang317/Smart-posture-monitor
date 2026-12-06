@@ -14,3 +14,5 @@ data/raw/**
 data/processed/*.csv
 data/rejected/*.csv
 data/rejected/rejected_img/**
+docs/*.docx
+

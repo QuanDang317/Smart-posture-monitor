@@ -1638,6 +1638,23 @@
         }
       }
 
+      function setDotBadgeContent(el, dotClassName, labelText) {
+        if (!el) return;
+        const dot = document.createElement("span");
+        dot.className = dotClassName;
+        const textSpan = document.createElement("span");
+        textSpan.textContent = labelText;
+        el.replaceChildren(dot, document.createTextNode(" "), textSpan);
+      }
+
+      function setThemeButtonIcon(buttonEl, iconName) {
+        if (!buttonEl) return;
+        const icon = document.createElement("i");
+        icon.setAttribute("data-lucide", iconName);
+        icon.className = "w-4 h-4";
+        buttonEl.replaceChildren(icon);
+      }
+
       // =============================
       // DARK / LIGHT MODE
       // =============================
@@ -1647,7 +1664,7 @@
         document.body.classList.add("dark-mode");
         const themeButton = document.getElementById("btn-theme-toggle");
         if (themeButton) {
-          themeButton.innerHTML = '<i data-lucide="sun" class="w-4 h-4"></i>';
+          setThemeButtonIcon(themeButton, "sun");
           lucide.createIcons();
         }
       }
@@ -1897,15 +1914,21 @@
 
         // Render Danh sách phiên bên trái (Master)
         const sessionListEl = document.getElementById("history-session-list");
+        const detailListEl = document.getElementById("history-detail-list");
         if (sessions.length === 0) {
-          sessionListEl.innerHTML = `
-            <div class="p-6 text-center text-slate-700 dark:text-slate-200 font-medium text-[13px] bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
-              Không có phiên làm việc nào khớp với bộ lọc đã chọn.
-            </div>
-          `;
-          document.getElementById("history-detail-list").innerHTML = `
-            <div class="p-8 text-center text-slate-700 dark:text-slate-200 font-medium text-[13px]">Chưa có dữ liệu vi phạm.</div>
-          `;
+          const emptySession = document.createElement("div");
+          emptySession.className =
+            "p-6 text-center text-slate-700 dark:text-slate-200 font-medium text-[13px] bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-700";
+          emptySession.textContent =
+            "Không có phiên làm việc nào khớp với bộ lọc đã chọn.";
+          sessionListEl.replaceChildren(emptySession);
+
+          const emptyDetail = document.createElement("div");
+          emptyDetail.className =
+            "p-8 text-center text-slate-700 dark:text-slate-200 font-medium text-[13px]";
+          emptyDetail.textContent = "Chưa có dữ liệu vi phạm.";
+          detailListEl.replaceChildren(emptyDetail);
+
           document.getElementById("detail-count-badge").innerText = "0 vi phạm";
           return;
         }
@@ -1917,36 +1940,46 @@
           selectedSessionId = sessions[0].id;
         }
 
-        sessionListEl.innerHTML = sessions
-          .map((s) => {
-            const isSelected = s.id === selectedSessionId;
-            const activeClass = isSelected
-              ? "border-sky-500 bg-sky-50/60 dark:bg-sky-950/40 shadow-xs ring-1 ring-sky-500/20"
-              : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70";
+        const sessionNodes = sessions.map((s) => {
+          const isSelected = s.id === selectedSessionId;
+          const activeClass = isSelected
+            ? "border-sky-500 bg-sky-50/60 dark:bg-sky-950/40 shadow-xs ring-1 ring-sky-500/20"
+            : "border-slate-200 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70";
 
-            let scoreBadgeColor =
-              "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300";
-            if (s.score >= 85)
-              scoreBadgeColor =
-                "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300";
-            else if (s.score >= 70)
-              scoreBadgeColor =
-                "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300";
+          let scoreBadgeColor =
+            "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300";
+          if (s.score >= 85)
+            scoreBadgeColor =
+              "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300";
+          else if (s.score >= 70)
+            scoreBadgeColor =
+              "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300";
 
-            return `
-            <div
-              onclick="selectSession(${s.id})"
-              class="p-3 rounded-xl border ${activeClass} transition cursor-pointer flex items-center justify-between"
-            >
-              <div>
-                <h4 class="font-bold text-slate-900 dark:text-white text-xs">${s.date} • ${s.timeRange}</h4>
-                <p class="text-[11px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5">${s.durationFormatted} • ${s.violationsCount} vi phạm</p>
-              </div>
-              <span class="text-xs font-extrabold px-2 py-0.5 rounded-md ${scoreBadgeColor}">${s.score}%</span>
-            </div>
-          `;
-          })
-          .join("");
+          const card = document.createElement("div");
+          card.className = `p-3 rounded-xl border ${activeClass} transition cursor-pointer flex items-center justify-between`;
+          card.addEventListener("click", () => selectSession(s.id));
+
+          const infoDiv = document.createElement("div");
+          const title = document.createElement("h4");
+          title.className =
+            "font-bold text-slate-900 dark:text-white text-xs";
+          title.textContent = `${s.date} • ${s.timeRange}`;
+
+          const sub = document.createElement("p");
+          sub.className =
+            "text-[11px] text-slate-500 dark:text-slate-400 font-semibold mt-0.5";
+          sub.textContent = `${s.durationFormatted} • ${s.violationsCount} vi phạm`;
+
+          infoDiv.append(title, sub);
+
+          const scoreBadge = document.createElement("span");
+          scoreBadge.className = `text-xs font-extrabold px-2 py-0.5 rounded-md ${scoreBadgeColor}`;
+          scoreBadge.textContent = `${s.score}%`;
+
+          card.append(infoDiv, scoreBadge);
+          return card;
+        });
+        sessionListEl.replaceChildren(...sessionNodes);
 
         renderSessionDetails();
         lucide.createIcons();
@@ -1971,35 +2004,53 @@
           `${cur.violationsCount} vi phạm`;
 
         if (!cur.violations || cur.violations.length === 0) {
-          detailListEl.innerHTML = `
-            <div class="p-8 text-center text-emerald-600 font-semibold bg-emerald-50/40 rounded-xl border border-emerald-100">
-               Phiên này bạn duy trì tư thế rất tốt, không có lần vi phạm vượt ngưỡng nào!
-            </div>
-          `;
+          const emptyGood = document.createElement("div");
+          emptyGood.className =
+            "p-8 text-center text-emerald-600 font-semibold bg-emerald-50/40 rounded-xl border border-emerald-100";
+          emptyGood.textContent =
+            "Phiên này bạn duy trì tư thế rất tốt, không có lần vi phạm vượt ngưỡng nào!";
+          detailListEl.replaceChildren(emptyGood);
           return;
         }
 
-        detailListEl.innerHTML = cur.violations
-          .map((v) => {
-            let dotColor = "bg-rose-500";
-            if (v.type.includes("vai")) dotColor = "bg-amber-500";
-            else if (v.type.includes("cổ") || v.type.includes("đầu"))
-              dotColor = "bg-sky-500";
+        const violationNodes = cur.violations.map((v) => {
+          let dotColor = "bg-rose-500";
+          const vType = String(v.type || "");
+          if (vType.includes("vai")) dotColor = "bg-amber-500";
+          else if (vType.includes("cổ") || vType.includes("đầu"))
+            dotColor = "bg-sky-500";
 
-            return `
-            <div class="p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-slate-100/60 transition flex items-center justify-between">
-              <div class="flex items-center gap-3">
-                <span class="w-2.5 h-2.5 rounded-full ${dotColor} shrink-0"></span>
-                <div>
-                  <h4 class="font-extrabold text-slate-800 text-xs">${v.type}</h4>
-                  <p class="text-[11px] text-slate-500 font-medium mt-0.5">${v.detail}</p>
-                </div>
-              </div>
-              <span class="font-mono text-slate-600 font-bold text-xs shrink-0">${v.time}</span>
-            </div>
-          `;
-          })
-          .join("");
+          const row = document.createElement("div");
+          row.className =
+            "p-3 rounded-xl border border-slate-100 bg-slate-50/70 hover:bg-slate-100/60 transition flex items-center justify-between";
+
+          const left = document.createElement("div");
+          left.className = "flex items-center gap-3";
+
+          const dot = document.createElement("span");
+          dot.className = `w-2.5 h-2.5 rounded-full ${dotColor} shrink-0`;
+
+          const textWrap = document.createElement("div");
+          const h4 = document.createElement("h4");
+          h4.className = "font-extrabold text-slate-800 text-xs";
+          h4.textContent = vType;
+
+          const p = document.createElement("p");
+          p.className = "text-[11px] text-slate-500 font-medium mt-0.5";
+          p.textContent = String(v.detail || "");
+
+          textWrap.append(h4, p);
+          left.append(dot, textWrap);
+
+          const timeSpan = document.createElement("span");
+          timeSpan.className =
+            "font-mono text-slate-600 font-bold text-xs shrink-0";
+          timeSpan.textContent = String(v.time || "");
+
+          row.append(left, timeSpan);
+          return row;
+        });
+        detailListEl.replaceChildren(...violationNodes);
       }
 
       function clearAllHistory() {
@@ -2224,7 +2275,11 @@
         if (localSessionSeconds >= 10) {
           saveCurrentSessionRecord();
         }
-        fetch("/api/reset_session", { method: "POST" });
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ action: "reset_session" }));
+        } else {
+          fetch("/api/reset_session", { method: "POST" });
+        }
 
         lastStatsData = {};
         latestPoseResult = null;
@@ -2240,8 +2295,11 @@
         const postureBadge = document.getElementById("badge-posture");
         postureBadge.className =
           "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-slate-100 text-slate-700 border border-slate-300 shadow-2xs";
-        postureBadge.innerHTML =
-          '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Chờ khởi động';
+        setDotBadgeContent(
+          postureBadge,
+          "w-1.5 h-1.5 rounded-full bg-slate-500",
+          "Chờ khởi động",
+        );
         document.getElementById("invalid-banner").classList.add("hidden");
         postureChart.data.labels = [];
         postureChart.data.datasets[0].data = [];
@@ -2330,6 +2388,14 @@
 
           // CẬP NHẬT BIẾN NGƯỠNG ĐỘNG
           currentAlertThresholdSec = Number(data.seconds);
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                action: "set_alert_threshold",
+                seconds: currentAlertThresholdSec,
+              }),
+            );
+          }
 
           modalSettings.classList.add("hidden");
           txtAlertThresholdLabel.innerText = `> ${currentAlertThresholdSec.toFixed(1)}s`;
@@ -2342,9 +2408,7 @@
       btnThemeToggle.addEventListener("click", () => {
         darkMode = !darkMode;
         document.body.classList.toggle("dark-mode", darkMode);
-        btnThemeToggle.innerHTML = darkMode
-          ? '<i data-lucide="sun" class="w-4 h-4"></i>'
-          : '<i data-lucide="moon" class="w-4 h-4"></i>';
+        setThemeButtonIcon(btnThemeToggle, darkMode ? "sun" : "moon");
         lucide.createIcons();
         localStorage.setItem("darkMode", darkMode);
       });
@@ -2387,7 +2451,7 @@
             document.getElementById("info-model-label").innerText =
               data.model_name || "SVM RBF Tuned";
             document.getElementById("info-features-count").innerText =
-              (data.features_count || 29) + " Features";
+              (data.features_count || 13) + " Features";
           }
         } catch (e) {
           console.error(e);
@@ -2418,8 +2482,11 @@
 
         socket.onopen = () => {
           if (ws !== socket) return;
-          connStatus.innerHTML =
-            '<span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span><span>Hệ thống sẵn sàng</span>';
+          setDotBadgeContent(
+            connStatus,
+            "w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse",
+            "Hệ thống sẵn sàng",
+          );
           connStatus.className =
             "inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-white/95 text-emerald-800 border border-emerald-300 shadow-2xs";
           sendFrame();
@@ -2428,8 +2495,11 @@
         socket.onclose = () => {
           if (ws !== socket) return;
           ws = null;
-          connStatus.innerHTML =
-            '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span><span>Mất kết nối</span>';
+          setDotBadgeContent(
+            connStatus,
+            "w-1.5 h-1.5 rounded-full bg-slate-500",
+            "Mất kết nối",
+          );
           connStatus.className =
             "inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-slate-100 text-slate-700 border border-slate-300";
           frameInFlight = false;
@@ -2710,8 +2780,11 @@
           if (badgePosture) {
             badgePosture.className =
               "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 transition-all";
-            badgePosture.innerHTML =
-              '<span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span> Chờ hiệu chuẩn [C]';
+            setDotBadgeContent(
+              badgePosture,
+              "w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse",
+              "Chờ hiệu chuẩn [C]",
+            );
           }
           return;
         }
@@ -2728,7 +2801,11 @@
           if (badgePosture) {
             badgePosture.className =
               "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-sky-100 text-sky-800 border border-sky-300 transition-all";
-            badgePosture.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-sky-500 animate-ping"></span> Thu baseline...`;
+            setDotBadgeContent(
+              badgePosture,
+              "w-1.5 h-1.5 rounded-full bg-sky-500 animate-ping",
+              "Thu baseline...",
+            );
           }
           return;
         }
@@ -2878,8 +2955,11 @@
           if (invalidBanner) invalidBanner.classList.add("hidden");
           badgePosture.className =
             "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-slate-100 text-slate-700 border border-slate-300 transition-all";
-          badgePosture.innerHTML =
-            '<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span> Trống';
+          setDotBadgeContent(
+            badgePosture,
+            "w-1.5 h-1.5 rounded-full bg-slate-500",
+            "Trống",
+          );
           alertBanner.classList.add("hidden");
           tipText1.innerText =
             "Hãy ngồi vào khung hình để camera bắt đầu nhận diện.";
@@ -2888,16 +2968,22 @@
           alertBanner.classList.add("hidden");
           badgePosture.className =
             "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 transition-all";
-          badgePosture.innerHTML =
-            '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Chưa đủ mẫu';
+          setDotBadgeContent(
+            badgePosture,
+            "w-1.5 h-1.5 rounded-full bg-amber-500",
+            "Chưa đủ mẫu",
+          );
           tipText1.innerText =
             "⚠️ Hãy điều chỉnh góc camera để thấy rõ mặt và 2 bên vai của bạn.";
         } else if (label === "correct") {
           if (invalidBanner) invalidBanner.classList.add("hidden");
           badgePosture.className =
             "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs transition-all";
-          badgePosture.innerHTML =
-            '<span class="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span> Chuẩn';
+          setDotBadgeContent(
+            badgePosture,
+            "w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse",
+            "Chuẩn",
+          );
           alertBanner.classList.add("hidden");
           tipText1.innerText =
             "Tư thế rất tốt! Giữ vững khoảng cách mắt tới màn hình.";
@@ -2905,7 +2991,11 @@
           if (invalidBanner) invalidBanner.classList.add("hidden");
           badgePosture.className =
             "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300 shadow-2xs transition-all";
-          badgePosture.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping"></span> Sai: ${label}`;
+          setDotBadgeContent(
+            badgePosture,
+            "w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping",
+            `Sai: ${label}`,
+          );
 
           if (
             label.includes("cúi") ||

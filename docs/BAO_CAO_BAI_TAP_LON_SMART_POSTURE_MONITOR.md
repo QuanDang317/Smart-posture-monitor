@@ -19,9 +19,9 @@
 
 **Giảng viên hướng dẫn:** ThS. Phạm Danh Tuyên  
 **Sinh viên thực hiện:**
-- **Dương Ngọc Quang** – MSV: `B24DCKH112` (Nhóm trưởng)
-- **Đặng Xuân Quân** – MSV: `B24DCKH105` (Thành viên)
-- **Hoàng Hữu Mạnh** – MSV: `B24DCKH080` (Thành viên)
+- **Dương Ngọc Quang** (Nhóm trưởng)
+- **Đặng Xuân Quân** (Thành viên)
+- **Hoàng Hữu Mạnh** (Thành viên)
 
 **Lớp danh nghĩa:** D24CQKH01-B – Hệ Đại học chính quy  
 **Thời gian thực hiện:** Hà Nội, Tháng 10 năm 2026
@@ -464,9 +464,9 @@ Một đợt ngồi sai kéo dài liên tục chỉ tính là 01 lần vi phạm
 
 | Thành viên | Vai trò đảm nhiệm | Công việc chính hoàn thành | Sản phẩm bàn giao cụ thể |
 | --- | --- | --- | --- |
-| Dương Ngọc Quang (B24DCKH112) | Trưởng nhóm / Computer Vision & Machine Learning | Thu thập dữ liệu thực nghiệm 14 người; thiết kế bộ 12 đặc trưng hình học RAW12; nghiên cứu và huấn luyện 4 mô hình học máy (SVM RBF, RF, XGB, MLP). | Tập dữ liệu raw, module FeatureExtractor, pipeline huấn luyện, các mô hình học máy đã huấn luyện. |
-| Hoàng Hữu Mạnh (B24DCKH080) | Thành viên / Data Processing & Model Evaluation | Tiền xử lý và làm sạch dữ liệu; xây dựng thuật toán Circular Median; thiết kế giao thức Nested LOPO CV; trực quan hóa ma trận nhầm lẫn và viết tài liệu. | Dataset CSV đã làm sạch, kết quả đánh giá LOPO, tài liệu kỹ thuật, slide thuyết trình. |
-| Đặng Xuân Quân (B24DCKH105) | Thành viên / Application & Backend Integration | Xây dựng hệ thống Web Dashboard (FastAPI, WebSocket, TailwindCSS); triển khai module TemporalMonitor, Yaw Gating và SessionStatistics; tối ưu độ trễ One-Frame-in-Flight. | Máy chủ Web thời gian thực, giao diện Dashboard tương tác, chức năng cảnh báo âm thanh/thị giác, bộ Unit Test. |
+| Dương Ngọc Quang | Trưởng nhóm / Computer Vision & Machine Learning | Thu thập dữ liệu thực nghiệm 14 người; thiết kế bộ 12 đặc trưng hình học RAW12; nghiên cứu và huấn luyện 4 mô hình học máy (SVM RBF, RF, XGB, MLP). | Tập dữ liệu raw, module FeatureExtractor, pipeline huấn luyện, các mô hình học máy đã huấn luyện. |
+| Hoàng Hữu Mạnh | Thành viên / Data Processing & Model Evaluation | Tiền xử lý và làm sạch dữ liệu; xây dựng thuật toán Circular Median; thiết kế giao thức Nested LOPO CV; trực quan hóa ma trận nhầm lẫn và viết tài liệu. | Dataset CSV đã làm sạch, kết quả đánh giá LOPO, tài liệu kỹ thuật, slide thuyết trình. |
+| Đặng Xuân Quân | Thành viên / Application & Backend Integration | Xây dựng hệ thống Web Dashboard (FastAPI, WebSocket, TailwindCSS); triển khai module TemporalMonitor, Yaw Gating và SessionStatistics; tối ưu độ trễ One-Frame-in-Flight. | Máy chủ Web thời gian thực, giao diện Dashboard tương tác, chức năng cảnh báo âm thanh/thị giác, bộ Unit Test. |
 
 ---
 
