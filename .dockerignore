@@ -1,0 +1,14 @@
+.git/
+.github/
+.pytest_cache/
+.vscode/
+.venv/
+__pycache__/
+*.pyc
+docs/
+notebooks/
+results/
+scripts/
+tests/
+data/
+README*.md

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -12,7 +13,12 @@ from src.pose_detector import PoseDetector
 from src.posture_predictor import PosturePredictor
 from src.representation_builder import RepresentationBuilder
 from src.session_statistics import SessionStatistics
-from src.temporal_monitor import VALID_LABELS, TemporalMonitor
+from src.temporal_monitor import (
+    DEFAULT_YAW_HIGH,
+    DEFAULT_YAW_LOW,
+    VALID_LABELS,
+    TemporalMonitor,
+)
 
 
 class SharedPostureAssets:
@@ -27,15 +33,20 @@ class SharedPostureAssets:
         extractor: Optional[FeatureExtractor] = None,
         representation_builder: Optional[RepresentationBuilder] = None,
         predictor: Optional[Any] = None,
+        yolo_imgsz: int = 640,
     ) -> None:
-        self.extractor = extractor or FeatureExtractor(min_keypoint_confidence=0.35)
+        self.extractor = extractor or FeatureExtractor(min_keypoint_confidence=0.25)
         if len(FeatureExtractor.FEATURE_NAMES) != PersonalCalibration.FEATURE_DIM:
             raise RuntimeError(
                 f"FeatureExtractor ({len(FeatureExtractor.FEATURE_NAMES)}) "
                 f"không khớp PersonalCalibration ({PersonalCalibration.FEATURE_DIM})"
             )
         self.representation_builder = representation_builder or RepresentationBuilder()
-        self.detector = detector or PoseDetector(model_path=yolo_path, person_conf_threshold=0.45)
+        self.detector = detector or PoseDetector(
+            model_path=yolo_path,
+            person_conf_threshold=0.45,
+            imgsz=yolo_imgsz,
+        )
         if predictor is not None:
             self.predictor = predictor
         else:
@@ -53,11 +64,15 @@ class PostureSessionState:
         calibration_samples: int = 30,
         fps: int = 15,
         alert_threshold_seconds: float = 2.0,
+        min_keypoint_confidence: float = 0.35,
+        no_person_reset_seconds: float = 3.0,
     ) -> None:
         if calibration_samples <= 0:
             raise ValueError("calibration_samples phải lớn hơn 0.")
         self.calibration_samples = int(calibration_samples)
         self.fps = int(fps)
+        self.min_keypoint_confidence = float(min_keypoint_confidence)
+        self.no_person_reset_seconds = float(no_person_reset_seconds)
         self.calibrator = PersonalCalibration(target_samples=self.calibration_samples)
         self.temporal_monitor = TemporalMonitor(
             fps=self.fps,
@@ -68,6 +83,18 @@ class PostureSessionState:
         )
         self.stats = SessionStatistics(alert_threshold_seconds=float(alert_threshold_seconds))
         self._is_calibrating = False
+        self._no_person_since: Optional[float] = None
+        self._state_lock = threading.Lock()
+        self._in_flight_lock = threading.Lock()
+
+    def try_begin_frame(self) -> bool:
+        return self._in_flight_lock.acquire(blocking=False)
+
+    def end_frame(self) -> None:
+        try:
+            self._in_flight_lock.release()
+        except RuntimeError:
+            pass
 
     @property
     def is_calibrated(self) -> bool:
@@ -83,27 +110,38 @@ class PostureSessionState:
 
     def start_calibration(self) -> None:
         """Bắt đầu thu mẫu Personal Baseline mới cho session hiện tại."""
-        self.calibrator.reset()
-        self.temporal_monitor.reset()
-        self.stats.update(None, status="CALIBRATING")
-        self._is_calibrating = True
+        with self._state_lock:
+            self.calibrator.reset()
+            self.temporal_monitor.reset()
+            self.stats.update(None, status="CALIBRATING")
+            self._is_calibrating = True
 
     def reset_calibration(self) -> None:
         """Xóa baseline và dừng calibration cho session hiện tại."""
-        self.calibrator.reset()
-        self.temporal_monitor.reset()
-        self.stats.update(None, status="CALIBRATION_REQUIRED")
-        self._is_calibrating = False
+        with self._state_lock:
+            self.calibrator.reset()
+            self.temporal_monitor.reset()
+            self.stats.update(None, status="CALIBRATION_REQUIRED")
+            self._is_calibrating = False
 
     def reset_session(self) -> None:
         """Đặt lại số liệu thống kê và temporal window mà không xóa baseline."""
-        self.temporal_monitor.reset()
-        self.stats.reset()
+        with self._state_lock:
+            self.temporal_monitor.reset()
+            self.stats.reset()
+            self._no_person_since = None
 
     def set_alert_threshold(self, seconds: float) -> int:
-        clamped = max(1, min(int(seconds), 60))
-        self.stats.alert_threshold_seconds = float(clamped)
-        return clamped
+        with self._state_lock:
+            clamped = max(1, min(int(seconds), 60))
+            self.stats.alert_threshold_seconds = float(clamped)
+            return clamped
+
+    def set_min_keypoint_confidence(self, confidence: float) -> float:
+        with self._state_lock:
+            clamped = round(max(0.25, min(float(confidence), 0.90)), 2)
+            self.min_keypoint_confidence = clamped
+            return clamped
 
 
 class PostureInferenceEngine:
@@ -123,6 +161,7 @@ class PostureInferenceEngine:
         calibration_samples: int = 30,
         fps: int = 15,
         assets: Optional[SharedPostureAssets] = None,
+        yolo_imgsz: int = 640,
     ) -> None:
         if calibration_samples <= 0:
             raise ValueError("calibration_samples phải lớn hơn 0.")
@@ -131,6 +170,7 @@ class PostureInferenceEngine:
             model_path=model_path,
             metadata_path=metadata_path,
             yolo_path=yolo_path,
+            yolo_imgsz=yolo_imgsz,
         )
         self.detector = self.assets.detector
         self.extractor = self.assets.extractor
@@ -198,6 +238,12 @@ class PostureInferenceEngine:
         """Đặt lại số liệu thống kê phiên làm việc."""
         self.default_session.reset_session()
 
+    def warmup(self) -> None:
+        """Làm nóng detector một lần khi khởi động server để tránh cold-start latency."""
+        if hasattr(self.assets.detector, "warmup"):
+            with self.assets.lock:
+                self.assets.detector.warmup()
+
     # ============================================================
     # Main inference flow
     # ============================================================
@@ -212,101 +258,150 @@ class PostureInferenceEngine:
         with self.assets.lock:
             pose = self.assets.detector.detect(frame_bgr)
 
-        # 1. Không tìm thấy người
-        if pose is None:
-            sess.stats.update("no_person", status="NO_PERSON")
-            return self._build_no_person_result(sess)
+        with sess._state_lock:
+            # 1. Không tìm thấy người
+            if pose is None:
+                now = time.monotonic()
+                if sess._no_person_since is None:
+                    sess._no_person_since = now
+                elif now - sess._no_person_since >= sess.no_person_reset_seconds:
+                    sess.temporal_monitor.reset()
+                sess.stats.update("no_person", status="NO_PERSON")
+                return self._build_no_person_result(sess)
 
-        keypoints = self._extract_keypoints(pose)
-        bbox = self._extract_bbox(pose)
-        raw_features = self.assets.extractor.extract(pose)
+            sess._no_person_since = None
+            raw_kps_valid = self._raw_keypoints_meet_confidence(pose, sess.min_keypoint_confidence)
+            keypoints = self._extract_keypoints(pose)
+            bbox = self._extract_bbox(pose)
+            if not raw_kps_valid:
+                sess.stats.update("evaluating", status="LOW_CONFIDENCE")
+                return self._build_low_confidence_result(sess, bbox=bbox, keypoints=keypoints)
 
-        # 2. Keypoints không đủ độ tin cậy
-        if raw_features is None:
-            sess.stats.update("evaluating", status="LOW_CONFIDENCE")
-            return self._build_low_confidence_result(sess, bbox=bbox, keypoints=keypoints)
+            raw_features = self.assets.extractor.extract(pose)
 
-        raw_features = self._validate_raw_features(raw_features)
-        angles = self._extract_angles(raw_features)
+            # 2. Keypoints không đủ độ tin cậy
+            if raw_features is None:
+                sess.stats.update("evaluating", status="LOW_CONFIDENCE")
+                return self._build_low_confidence_result(sess, bbox=bbox, keypoints=keypoints)
 
-        # Tính proxy quay đầu (face_rotation_proxy): dist(left_eye, nose) / dist(right_eye, nose)
-        face_rotation_proxy = self._calculate_face_rotation_proxy(pose)
+            raw_features = self._validate_raw_features(raw_features)
+            angles = self._extract_angles(raw_features)
 
-        # 3. Đang thu 30 mẫu mốc chuẩn Baseline
-        if sess.is_calibrating:
-            return self._process_calibration_frame(
-                sess=sess,
-                raw_features=raw_features,
-                bbox=bbox,
-                keypoints=keypoints,
-                angles=angles,
+            # Tính proxy quay đầu (face_rotation_proxy): dist(left_eye, nose) / dist(right_eye, nose)
+            face_rotation_proxy = self._calculate_face_rotation_proxy(pose)
+
+            # 3. Đang thu 30 mẫu mốc chuẩn Baseline
+            if sess.is_calibrating:
+                return self._process_calibration_frame(
+                    sess=sess,
+                    raw_features=raw_features,
+                    bbox=bbox,
+                    keypoints=keypoints,
+                    angles=angles,
+                    face_rotation_proxy=face_rotation_proxy,
+                )
+
+            # 4. Chưa hiệu chuẩn Baseline
+            if not sess.is_calibrated:
+                sess.stats.update(None, status="CALIBRATION_REQUIRED")
+                return self._build_calibration_required_result(
+                    sess=sess,
+                    bbox=bbox,
+                    keypoints=keypoints,
+                    angles=angles,
+                )
+
+            # 5. Đã có baseline: RAW12 -> REP13 -> Predict
+            baseline = sess.calibrator.baseline
+            if baseline is None:
+                raise RuntimeError("Baseline RAW12 không tồn tại dù đã sẵn sàng.")
+
+            rep_features = self.assets.representation_builder.transform(raw_features, baseline)
+            with self.assets.lock:
+                prediction = self.assets.predictor.predict(rep_features)
+            raw_label = prediction["raw_label"]
+
+            if raw_label not in VALID_LABELS:
+                sess.stats.update(None, status="LOW_CONFIDENCE")
+                return self._build_low_confidence_result(
+                    sess=sess,
+                    bbox=bbox,
+                    keypoints=keypoints,
+                )
+
+            # 6. Làm mượt bằng Temporal Smoothing + Yaw Gating
+            smoothed_label = sess.temporal_monitor.update(
+                raw_prediction=raw_label,
+                face_rotation_proxy=face_rotation_proxy,
             )
+            temporal_stats = sess.temporal_monitor.get_stats()
 
-        # 4. Chưa hiệu chuẩn Baseline
-        if not sess.is_calibrated:
-            sess.stats.update(None, status="CALIBRATION_REQUIRED")
-            return self._build_calibration_required_result(
-                sess=sess,
-                bbox=bbox,
-                keypoints=keypoints,
-                angles=angles,
-            )
+            # 7. Thống kê phiên & Kích hoạt chuông còi cảnh báo
+            if (
+                smoothed_label in VALID_LABELS
+                and not temporal_stats["yaw_gated"]
+            ):
+                trigger_alert = sess.stats.update(label=smoothed_label, status="OK")
+            else:
+                trigger_alert = sess.stats.update(None, status="LOW_CONFIDENCE")
 
-        # 5. Đã có baseline: RAW12 -> REP13 -> Predict
-        baseline = sess.calibrator.baseline
-        if baseline is None:
-            raise RuntimeError("Baseline RAW12 không tồn tại dù đã sẵn sàng.")
-
-        rep_features = self.assets.representation_builder.transform(raw_features, baseline)
-        with self.assets.lock:
-            prediction = self.assets.predictor.predict(rep_features)
-        raw_label = prediction["raw_label"]
-
-        if raw_label not in VALID_LABELS:
-            sess.stats.update(None, status="LOW_CONFIDENCE")
-            return self._build_low_confidence_result(
-                sess=sess,
-                bbox=bbox,
-                keypoints=keypoints,
-            )
-
-        # 6. Làm mượt bằng Temporal Smoothing + Yaw Gating
-        smoothed_label = sess.temporal_monitor.update(
-            raw_prediction=raw_label,
-            face_rotation_proxy=face_rotation_proxy,
-        )
-        temporal_stats = sess.temporal_monitor.get_stats()
-
-        # 7. Thống kê phiên & Kích hoạt chuông còi cảnh báo
-        if (
-            smoothed_label in VALID_LABELS
-            and not temporal_stats["yaw_gated"]
-        ):
-            trigger_alert = sess.stats.update(label=smoothed_label, status="OK")
-        else:
-            trigger_alert = sess.stats.update(None, status="LOW_CONFIDENCE")
-
-        return {
-            "has_person": True,
-            "status": "OK",
-            "message": "Phát hiện tư thế thành công",
-            "bbox": bbox,
-            "keypoints": keypoints,
-            "angles": angles,
-            "raw_label": raw_label,
-            "smoothed_label": smoothed_label,
-            "label_id": prediction["label_id"],
-            "probability": prediction["probability"],
-            "display_confidence": temporal_stats["display_confidence"],
-            "trigger_alert": trigger_alert,
-            "calibrated": True,
-            "calibration_progress": 1.0,
-            "stats": sess.stats.to_dict(),
-        }
+            return {
+                "has_person": True,
+                "status": "OK",
+                "message": "Phát hiện tư thế thành công",
+                "bbox": bbox,
+                "keypoints": keypoints,
+                "angles": angles,
+                "raw_label": raw_label,
+                "smoothed_label": smoothed_label,
+                "label_id": prediction["label_id"],
+                "probability": prediction["probability"],
+                "display_confidence": temporal_stats["display_confidence"],
+                "trigger_alert": trigger_alert,
+                "calibrated": True,
+                "calibration_progress": 1.0,
+                "stats": sess.stats.to_dict(),
+            }
 
     # ============================================================
     # Helpers
     # ============================================================
+
+    @staticmethod
+    def _raw_keypoints_meet_confidence(
+        pose: dict[str, Any],
+        min_confidence: float,
+    ) -> bool:
+        raw_kps = pose.get("keypoints", {})
+        if not isinstance(raw_kps, dict):
+            return False
+        for name in FeatureExtractor.KEYPOINT_NAMES:
+            value = raw_kps.get(name)
+            if value is None:
+                return False
+            try:
+                array = np.asarray(value, dtype=float).reshape(-1)
+            except (TypeError, ValueError):
+                return False
+            if array.size < 2 or not np.isfinite(array[:2]).all():
+                return False
+            conf = float(array[2]) if array.size >= 3 else 1.0
+            if not np.isfinite(conf) or conf < min_confidence:
+                return False
+        return True
+
+    @staticmethod
+    def _calibration_rejection_reason(
+        angles: dict[str, float],
+        face_rotation_proxy: Optional[float],
+    ) -> Optional[str]:
+        if face_rotation_proxy is not None and (
+            face_rotation_proxy < DEFAULT_YAW_LOW or face_rotation_proxy > DEFAULT_YAW_HIGH
+        ):
+            return "Vui lòng nhìn thẳng, không quay đầu khi hiệu chuẩn"
+        if abs(angles.get("shoulder_angle", 0.0)) > 15.0 or abs(angles.get("head_body_angle", 0.0)) > 18.0:
+            return "Vui lòng giữ vai và đầu thẳng khi hiệu chuẩn"
+        return None
 
     def _process_calibration_frame(
         self,
@@ -315,7 +410,29 @@ class PostureInferenceEngine:
         bbox: list[int] | None,
         keypoints: dict[str, list[float]],
         angles: dict[str, float],
+        face_rotation_proxy: Optional[float] = None,
     ) -> dict[str, Any]:
+        rejection_reason = self._calibration_rejection_reason(angles, face_rotation_proxy)
+        if rejection_reason is not None:
+            sess.stats.update(None, status="CALIBRATION_SAMPLE_REJECTED")
+            return {
+                "has_person": True,
+                "status": "CALIBRATION_SAMPLE_REJECTED",
+                "message": rejection_reason,
+                "bbox": bbox,
+                "keypoints": keypoints,
+                "angles": angles,
+                "raw_label": None,
+                "smoothed_label": "evaluating",
+                "label_id": None,
+                "probability": None,
+                "display_confidence": None,
+                "trigger_alert": False,
+                "calibrated": sess.is_calibrated,
+                "calibration_progress": sess.calibration_progress,
+                "stats": sess.stats.to_dict(),
+            }
+
         accepted = sess.calibrator.add_sample(raw_features)
 
         if not accepted:
@@ -390,7 +507,7 @@ class PostureInferenceEngine:
             dist_right = float(np.linalg.norm(nose - right_eye))
 
             if dist_right <= 1e-5:
-                return None
+                return 999.0 if dist_left > 1e-3 else None
             return dist_left / dist_right
         except Exception:
             return None
@@ -405,9 +522,14 @@ class PostureInferenceEngine:
     def _extract_keypoints(pose: dict[str, Any]) -> dict[str, list[float]]:
         output: dict[str, list[float]] = {}
         for name, value in pose.get("keypoints", {}).items():
-            array = np.asarray(value, dtype=float).reshape(-1)
+            try:
+                array = np.asarray(value, dtype=float).reshape(-1)
+            except (TypeError, ValueError):
+                continue
             if len(array) >= 2 and np.isfinite(array[:2]).all():
                 conf = float(array[2]) if len(array) >= 3 else 1.0
+                if not np.isfinite(conf):
+                    continue
                 output[name] = [round(float(array[0]), 1), round(float(array[1]), 1), round(conf, 2)]
         return output
 

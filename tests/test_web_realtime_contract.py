@@ -52,3 +52,15 @@ def test_dashboard_work_is_bounded() -> None:
     assert "postureChart.data.labels.length > 120" in html
     assert "postureChart.data.labels.shift()" in html
 
+
+def test_dashboard_exposes_controls_and_i18n() -> None:
+    html = _index_html()
+
+    assert 'id="metric-cam-fps"' in html
+    assert 'id="metric-fps"' in html
+    assert 'id="btn-calibrate"' in html
+    assert 'id="btn-reset-calibration"' in html
+    assert 'id="btn-lang-toggle"' in html
+    assert 'id="error-banner"' in html
+    assert 'const neutralStatuses = new Set([\n          "LOW_CONFIDENCE",\n          "ERROR",\n        ]);' in html
+

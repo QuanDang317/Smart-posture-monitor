@@ -16,9 +16,11 @@ import os
 import sys
 import threading
 import time
+import weakref
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 import cv2
 import numpy as np
@@ -50,6 +52,11 @@ STATIC_DIR = APP_DIR / "static"
 
 DEFAULT_ALLOWED_ORIGINS = "http://localhost:8000,http://127.0.0.1:8000"
 MAX_WS_FRAME_BYTES = 2 * 1024 * 1024  # 2 MB
+MAX_DECODED_PIXELS = 3840 * 2160
+MAX_WS_CONNECTIONS = max(1, int(os.environ.get("MAX_WS_CONNECTIONS", "16")))
+MAX_CONCURRENT_INFERENCES = max(1, int(os.environ.get("MAX_CONCURRENT_INFERENCES", "4")))
+INFERENCE_TIMEOUT_SECONDS = max(0.5, float(os.environ.get("INFERENCE_TIMEOUT_SECONDS", "10.0")))
+YOLO_IMGSZ = max(160, int(os.environ.get("YOLO_IMGSZ", "640")))
 
 
 def get_allowed_origins() -> list[str]:
@@ -62,11 +69,40 @@ def get_allowed_origins() -> list[str]:
     return origins or ["http://localhost:8000", "http://127.0.0.1:8000"]
 
 
+def is_allowed_ws_origin(websocket: WebSocket) -> bool:
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True
+    if origin in get_allowed_origins():
+        return True
+    parsed = urlparse(origin)
+    req_host = (websocket.headers.get("host") or "").strip().lower()
+    return (
+        parsed.scheme in {"http", "https"}
+        and bool(parsed.netloc)
+        and parsed.netloc.lower() == req_host
+    )
+
+
 # ------------------------------------------------------------
 # 2. Engine Singleton & Lifespan Handler
 # ------------------------------------------------------------
 engine: Optional[PostureInferenceEngine] = None
 _engine_lock = threading.Lock()
+_ws_conn_lock = threading.Lock()
+_active_ws_connections = 0
+_loop_semaphores: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.BoundedSemaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_inference_semaphore() -> asyncio.BoundedSemaphore:
+    loop = asyncio.get_running_loop()
+    sem = _loop_semaphores.get(loop)
+    if sem is None:
+        sem = asyncio.BoundedSemaphore(MAX_CONCURRENT_INFERENCES)
+        _loop_semaphores[loop] = sem
+    return sem
 
 
 def get_engine() -> PostureInferenceEngine:
@@ -79,14 +115,16 @@ def get_engine() -> PostureInferenceEngine:
                     metadata_path=METADATA_PATH,
                     yolo_path=YOLO_MODEL_PATH,
                     calibration_samples=30,
+                    yolo_imgsz=YOLO_IMGSZ,
                 )
     return engine
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Initialize shared read-only model assets once on startup
-    get_engine()
+    # Initialize shared read-only model assets and warm up detector once on startup
+    eng = get_engine()
+    await asyncio.to_thread(eng.warmup)
     yield
 
 
@@ -131,7 +169,7 @@ def _decode_and_process_frame(
 
     np_arr = np.frombuffer(img_bytes, dtype=np.uint8)
     frame = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
-    if frame is None:
+    if frame is None or frame.shape[0] * frame.shape[1] > MAX_DECODED_PIXELS:
         return None
 
     processing_started = time.perf_counter()
@@ -190,21 +228,43 @@ async def set_alert_threshold(payload: AlertThresholdPayload):
 async def get_system_info():
     eng = get_engine()
     metadata = getattr(eng.predictor, "metadata", {})
+    with _ws_conn_lock:
+        active_connections = _active_ws_connections
     return {
         "model_name": metadata.get("model_name", "SVM Classifier (RBF) - REP13"),
         "yolo_model": "YOLO Pose (yolo26n-pose.pt)",
+        "yolo_imgsz": getattr(eng.detector, "imgsz", YOLO_IMGSZ),
         "features_count": len(getattr(eng.predictor, "feature_columns", [])),
         "classes": metadata.get("classes", list(getattr(eng.predictor, "id_to_label", {}).values())),
         "is_calibrated": getattr(eng, "is_calibrated", False),
+        "active_ws_connections": active_connections,
+        "max_ws_connections": MAX_WS_CONNECTIONS,
     }
 
 
 @app.websocket("/ws/stream")
 async def websocket_stream(websocket: WebSocket):
-    eng = get_engine()
-    session = eng.create_session()
-    await websocket.accept()
+    global _active_ws_connections
+    if not is_allowed_ws_origin(websocket):
+        await websocket.close(code=1008, reason="Origin not allowed")
+        return
+
+    with _ws_conn_lock:
+        if _active_ws_connections >= MAX_WS_CONNECTIONS:
+            rejected = True
+        else:
+            _active_ws_connections += 1
+            rejected = False
+
+    if rejected:
+        await websocket.close(code=1013, reason="Server busy: max WebSocket connections reached")
+        return
+
     try:
+        eng = get_engine()
+        session = eng.create_session()
+        inference_sem = _get_inference_semaphore()
+        await websocket.accept()
         while True:
             data = await websocket.receive_text()
             if len(data.encode("utf-8")) > MAX_WS_FRAME_BYTES:
@@ -273,6 +333,24 @@ async def websocket_stream(websocket: WebSocket):
                             "seconds": seconds,
                             "message": f"Cảnh báo sau {seconds} giây",
                         })
+                    elif action == "set_min_confidence":
+                        try:
+                            raw_conf = float(msg.get("confidence", 0.35))
+                            if not math.isfinite(raw_conf):
+                                raise ValueError("Non-finite confidence")
+                            conf = session.set_min_keypoint_confidence(raw_conf)
+                        except (TypeError, ValueError, OverflowError):
+                            await websocket.send_json({
+                                "status": "ERROR",
+                                "code": "INVALID_PAYLOAD",
+                                "message": "Invalid keypoint confidence value.",
+                            })
+                            continue
+                        await websocket.send_json({
+                            "status": "OK",
+                            "confidence": conf,
+                            "message": f"Ngưỡng tin cậy keypoint: {conf:.2f}",
+                        })
                     else:
                         await websocket.send_json({
                             "status": "ERROR",
@@ -292,12 +370,79 @@ async def websocket_stream(websocket: WebSocket):
                     })
                     continue
 
-                result = await asyncio.to_thread(
-                    _decode_and_process_frame,
-                    eng,
-                    session,
-                    img_data,
-                )
+                if not session.try_begin_frame():
+                    await websocket.send_json({
+                        "status": "ERROR",
+                        "code": "FRAME_IN_FLIGHT",
+                        "message": "Previous frame still processing.",
+                        "client_time": client_time,
+                    })
+                    continue
+
+                try:
+                    await asyncio.wait_for(inference_sem.acquire(), timeout=INFERENCE_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    session.end_frame()
+                    await websocket.send_json({
+                        "status": "ERROR",
+                        "code": "SERVER_BUSY",
+                        "message": "Server inference queue is busy; try again.",
+                        "client_time": client_time,
+                    })
+                    continue
+                except Exception:
+                    session.end_frame()
+                    raise
+
+                def _run_frame_worker() -> Optional[dict[str, Any]]:
+                    try:
+                        return _decode_and_process_frame(eng, session, img_data)
+                    finally:
+                        session.end_frame()
+
+                loop = asyncio.get_running_loop()
+                try:
+                    future = loop.run_in_executor(None, _run_frame_worker)
+                except Exception:
+                    session.end_frame()
+                    inference_sem.release()
+                    raise
+
+                sem_released = False
+
+                def _release_sem(_fut: asyncio.Future[Any]) -> None:
+                    nonlocal sem_released
+                    if sem_released:
+                        return
+                    sem_released = True
+                    if not _fut.cancelled():
+                        exc = _fut.exception()
+                        if exc is not None:
+                            logger.warning(
+                                "Background frame worker failed: %s: %s",
+                                type(exc).__name__,
+                                exc,
+                            )
+                    try:
+                        inference_sem.release()
+                    except ValueError:
+                        pass
+
+                future.add_done_callback(_release_sem)
+
+                try:
+                    result = await asyncio.wait_for(
+                        asyncio.shield(future),
+                        timeout=INFERENCE_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    await websocket.send_json({
+                        "status": "ERROR",
+                        "code": "INFERENCE_TIMEOUT",
+                        "message": "Frame inference timed out.",
+                        "client_time": client_time,
+                    })
+                    continue
 
                 if result is not None:
                     # 2. Gắn ngược lại client_time vào kết quả trước khi gửi đi
@@ -334,6 +479,9 @@ async def websocket_stream(websocket: WebSocket):
                     break
     except WebSocketDisconnect:
         pass
+    finally:
+        with _ws_conn_lock:
+            _active_ws_connections = max(0, _active_ws_connections - 1)
 
 
 # ------------------------------------------------------------

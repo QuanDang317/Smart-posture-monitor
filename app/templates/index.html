@@ -96,7 +96,9 @@
 
       body.dark-mode #btn-open-settings,
       body.dark-mode #btn-sound-toggle,
-      body.dark-mode #btn-theme-toggle {
+      body.dark-mode #btn-theme-toggle,
+      body.dark-mode #btn-lang-toggle,
+      body.dark-mode #btn-mobile-menu {
         background-color: #1e293b !important;
         color: #cbd5e1 !important;
         border-color: #475569 !important;
@@ -104,7 +106,9 @@
 
       body.dark-mode #btn-open-settings:hover,
       body.dark-mode #btn-sound-toggle:hover,
-      body.dark-mode #btn-theme-toggle:hover {
+      body.dark-mode #btn-theme-toggle:hover,
+      body.dark-mode #btn-lang-toggle:hover,
+      body.dark-mode #btn-mobile-menu:hover {
         background-color: #334155 !important;
       }
 
@@ -239,6 +243,9 @@
         background-color: #060a12 !important;
         border: 1px solid #334155 !important;
       }
+      body.dark-mode #metric-cam-fps {
+        color: #a7f3d0 !important;
+      }
       body.dark-mode #metric-fps {
         color: #34d399 !important; /* FPS xanh neon */
       }
@@ -301,11 +308,17 @@
   <body
     class="bg-[#f8fafc] text-slate-800 h-screen flex overflow-hidden antialiased selection:bg-indigo-500 selection:text-white"
   >
+    <div
+      id="sidebar-backdrop"
+      class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-30 lg:hidden"
+    ></div>
+
     <!-- ============================================== -->
     <!-- 1. SIDEBAR ĐIỀU HƯỚNG BÊN TRÁI                -->
     <!-- ============================================== -->
     <aside
-      class="w-60 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 z-30 transition-all select-none"
+      id="app-sidebar"
+      class="fixed inset-y-0 left-0 -translate-x-full lg:static lg:translate-x-0 w-60 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 z-40 transition-transform duration-200 select-none"
     >
       <div>
         <!-- Brand / Logo -->
@@ -337,7 +350,7 @@
             class="sidebar-btn active w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-sky-500 bg-sky-50 text-sky-700 transition"
           >
             <i data-lucide="layout-dashboard" class="w-4 h-4 shrink-0"></i>
-            <span>Tổng quan</span>
+            <span data-i18n="nav_dashboard">Tổng quan</span>
           </button>
 
           <button
@@ -346,7 +359,7 @@
             class="sidebar-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
           >
             <i data-lucide="bar-chart-2" class="w-4 h-4 shrink-0"></i>
-            <span>Phân tích & Biểu đồ</span>
+            <span data-i18n="nav_analytics">Phân tích & Biểu đồ</span>
           </button>
 
           <button
@@ -355,7 +368,7 @@
             class="sidebar-btn w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
           >
             <i data-lucide="history" class="w-4 h-4 shrink-0"></i>
-            <span>Lịch sử phiên</span>
+            <span data-i18n="nav_history">Lịch sử phiên</span>
           </button>
         </nav>
       </div>
@@ -390,30 +403,55 @@
     <div class="flex-1 flex flex-col min-w-0 overflow-hidden">
       <!-- Header thanh công cụ (Giữ nguyên cài đặt modal cũ) -->
       <header
-        class="border-b border-slate-300 bg-gradient-to-r from-slate-100 via-sky-100/70 to-indigo-100/60 backdrop-blur-md h-16 shrink-0 flex items-center justify-between px-6 z-20 shadow-xs"
+        class="border-b border-slate-300 bg-gradient-to-r from-slate-100 via-sky-100/70 to-indigo-100/60 backdrop-blur-md min-h-16 py-2 shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 z-20 shadow-xs"
       >
-        <div>
-          <h2
-            id="page-title"
-            class="font-bold text-[17px] text-slate-900 tracking-tight leading-none"
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button
+            id="btn-mobile-menu"
+            type="button"
+            aria-label="Toggle menu"
+            class="lg:hidden w-8 h-8 flex items-center justify-center text-slate-700 bg-white/90 border border-slate-300 rounded-lg hover:bg-slate-100 transition shrink-0 cursor-pointer"
           >
-            Tổng quan giám sát
-          </h2>
-          <p class="text-[12px] text-slate-600 mt-1 font-semibold">
-            Theo dõi góc vai, đầu và tư thế ngồi theo thời gian thực
-          </p>
+            <i data-lucide="menu" class="w-4 h-4"></i>
+          </button>
+          <div class="min-w-0">
+            <h2
+              id="page-title"
+              class="font-bold text-[16px] sm:text-[17px] text-slate-900 tracking-tight leading-none truncate"
+            >
+              Tổng quan giám sát
+            </h2>
+            <p
+              id="page-subtitle"
+              data-i18n="page_subtitle"
+              class="text-[11px] sm:text-[12px] text-slate-600 mt-1 font-semibold truncate hidden sm:block"
+            >
+              Theo dõi góc vai, đầu và tư thế ngồi theo thời gian thực
+            </p>
+          </div>
         </div>
 
-        <div class="flex items-center gap-2.5">
-          <div
+        <div class="flex items-center gap-1.5 sm:gap-2.5 flex-wrap justify-end">
+          <button
             id="connection-status"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-white/95 text-emerald-800 border border-emerald-300 shadow-2xs"
+            type="button"
+            title="WebSocket status"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-white/95 text-emerald-800 border border-emerald-300 shadow-2xs cursor-pointer"
           >
             <span
               class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"
             ></span>
             <span>Hệ thống sẵn sàng</span>
-          </div>
+          </button>
+
+          <button
+            id="btn-lang-toggle"
+            type="button"
+            title="Switch Language (VI / EN)"
+            class="h-8 px-2.5 flex items-center justify-center text-[11px] font-extrabold text-slate-700 hover:text-slate-900 bg-white/90 border border-slate-300 rounded-lg hover:bg-slate-100 transition shadow-2xs cursor-pointer"
+          >
+            VI
+          </button>
 
           <button
             id="btn-open-settings"
@@ -445,15 +483,15 @@
             class="px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 hover:bg-slate-200/60 rounded-lg transition flex items-center gap-1.5 cursor-pointer border border-transparent hover:border-slate-300"
           >
             <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-slate-600"></i>
-            <span>Đặt lại phiên</span>
+            <span data-i18n="btn_reset_session" class="hidden sm:inline">Đặt lại phiên</span>
           </button>
 
           <button
             id="btn-end-session"
-            class="px-3.5 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+            class="px-3 py-1.5 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
           >
             <i data-lucide="square" class="w-3.5 h-3.5 fill-current"></i>
-            <span>Kết thúc phiên</span>
+            <span data-i18n="btn_end_session">Kết thúc phiên</span>
           </button>
         </div>
       </header>
@@ -470,26 +508,39 @@
               <div
                 class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm ..."
               >
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
                   <div
                     class="flex items-center gap-2 text-xs font-bold text-slate-800"
                   >
                     <span class="p-1 rounded bg-slate-100 text-slate-600">
                       <i data-lucide="webcam" class="w-4 h-4"></i>
                     </span>
-                    <span>Webcam AI Real-time (Góc máy 45°)</span>
+                    <span data-i18n="webcam_title">Webcam AI Real-time (Góc máy 45°)</span>
                   </div>
                   <div
-                    class="flex items-center gap-2.5 text-[11px] font-mono text-slate-600 bg-slate-100/80 px-2.5 py-1 rounded-md border border-slate-200 font-bold"
+                    id="metric-badge-container"
+                    class="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600 bg-slate-100/80 px-2.5 py-1 rounded-md border border-slate-200 font-bold"
                   >
-                    <span class="flex items-center gap-1.5">
+                    <span class="flex items-center gap-1" title="Browser Camera Capture FPS">
+                      <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+                      Cam
+                      <span
+                        id="metric-cam-fps"
+                        class="text-slate-900 font-extrabold"
+                        >--</span
+                      >
+                      FPS
+                    </span>
+                    <span class="text-slate-400">|</span>
+                    <span class="flex items-center gap-1" title="Backend AI Inference FPS">
                       <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                      AI
                       <span
                         id="metric-fps"
                         class="text-slate-900 font-extrabold"
                         >--</span
                       >
-                      AI FPS
+                      FPS
                     </span>
                     <span class="text-slate-400">|</span>
                     <span class="text-slate-700 model-name">
@@ -530,10 +581,14 @@
                         class="w-7 h-7 text-slate-300"
                       ></i>
                     </div>
-                    <p class="font-bold text-sm tracking-tight text-white">
+                    <p
+                      data-i18n="cam_idle_title"
+                      class="font-bold text-sm tracking-tight text-white"
+                    >
                       Camera đang ở trạng thái nghỉ
                     </p>
                     <p
+                      data-i18n="cam_idle_desc"
                       class="text-xs text-slate-300 mt-1.5 max-w-sm mb-5 leading-relaxed font-medium"
                     >
                       Hệ thống sẽ ước tính khung xương 6 điểm và theo dõi góc
@@ -544,7 +599,7 @@
                       class="px-5 py-2.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-sky-600/30 transition flex items-center gap-2 cursor-pointer active:scale-95"
                     >
                       <i data-lucide="play" class="w-4 h-4 fill-current"></i>
-                      Bật Webcam Ngay
+                      <span data-i18n="btn_start_cam_now">Bật Webcam Ngay</span>
                     </button>
                   </div>
 
@@ -556,58 +611,93 @@
                     <div class="flex items-center gap-2.5 font-bold">
                       <i
                         data-lucide="alert-triangle"
-                        class="w-4 h-4 text-amber-300"
+                        class="w-4 h-4 text-amber-300 shrink-0"
                       ></i>
-                      <span
+                      <span id="alert-banner-text" data-i18n="alert_banner_text"
                         >Cảnh báo: Bạn đang ngồi sai tư thế liên tục! Hãy ngồi
                         thẳng lưng lại.</span
                       >
                     </div>
                   </div>
-                </div>
-                <!-- Banner cảnh báo vàng cam khi không nhận diện đủ cơ thể -->
-                <div
-                  id="invalid-banner"
-                  class="hidden absolute top-4 inset-x-5 bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs py-2.5 px-4 rounded-xl backdrop-blur-md flex items-center justify-between shadow-lg shadow-amber-600/30 border border-white/20 z-20"
-                >
-                  <div class="flex items-center gap-2.5 font-bold">
-                    <i data-lucide="scan" class="w-4 h-4 text-amber-200"></i>
-                    <span
-                      >⚠️ Không nhận diện đủ cơ thể. Vui lòng ngồi lại vào giữa
-                      khung hình.</span
-                    >
-                  </div>
-                </div>
 
-                <!-- Toast thông báo khi bấm phím C (Calibration) -->
-                <div
-                  id="toast-calibrate"
-                  class="hidden absolute top-4 inset-x-8 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all duration-300"
-                >
-                  <div class="flex items-center gap-2 font-bold">
-                    <i
-                      data-lucide="check-circle"
-                      class="w-4 h-4 text-emerald-200"
-                    ></i>
-                    <span id="toast-calibrate-text"
-                      >Đã ghi nhận tư thế hiện tại làm mốc chuẩn
-                      (Baseline)!</span
+                  <!-- Banner cảnh báo vàng cam khi không nhận diện đủ cơ thể -->
+                  <div
+                    id="invalid-banner"
+                    class="hidden absolute top-4 inset-x-5 bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs py-2.5 px-4 rounded-xl backdrop-blur-md flex items-center justify-between shadow-lg shadow-amber-600/30 border border-white/20 z-20"
+                  >
+                    <div class="flex items-center gap-2.5 font-bold">
+                      <i data-lucide="scan" class="w-4 h-4 text-amber-200 shrink-0"></i>
+                      <span id="invalid-banner-text" data-i18n="invalid_banner_text"
+                        >Không nhận diện đủ cơ thể. Vui lòng ngồi lại vào giữa
+                        khung hình.</span
+                      >
+                    </div>
+                  </div>
+
+                  <!-- Toast thông báo khi bấm phím C (Calibration) -->
+                  <div
+                    id="toast-calibrate"
+                    class="hidden absolute top-4 inset-x-8 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all duration-300"
+                  >
+                    <div class="flex items-center gap-2 font-bold">
+                      <i
+                        data-lucide="check-circle"
+                        class="w-4 h-4 text-emerald-200 shrink-0"
+                      ></i>
+                      <span id="toast-calibrate-text"
+                        >Đã ghi nhận tư thế hiện tại làm mốc chuẩn
+                        (Baseline)!</span
+                      >
+                    </div>
+                  </div>
+
+                  <!-- Inline error banner (webcam / WS / export errors) -->
+                  <div
+                    id="error-banner"
+                    class="hidden absolute bottom-4 inset-x-5 bg-rose-950/95 text-rose-100 text-xs py-2.5 px-4 rounded-xl shadow-lg border border-rose-500/40 flex items-center justify-between gap-3 z-30"
+                  >
+                    <div class="flex items-center gap-2 font-bold min-w-0">
+                      <i data-lucide="alert-circle" class="w-4 h-4 text-rose-400 shrink-0"></i>
+                      <span id="error-banner-text" class="truncate"></span>
+                    </div>
+                    <button
+                      id="btn-error-dismiss"
+                      type="button"
+                      class="px-2 py-0.5 rounded bg-rose-800/80 hover:bg-rose-700 text-[11px] font-bold shrink-0 cursor-pointer"
                     >
+                      OK
+                    </button>
                   </div>
                 </div>
 
                 <!-- Footer nút camera & Tên model & Phím tắt -->
-                <div class="pt-3 border-t border-slate-200 text-xs">
+                <div class="pt-3 border-t border-slate-200 text-xs mt-3">
                   <div
                     class="flex items-center justify-between flex-wrap gap-2"
                   >
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center flex-wrap gap-2">
                       <button
                         id="btn-toggle-cam"
                         class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold flex items-center gap-2 transition shadow-xs cursor-pointer active:scale-95"
                       >
                         <i data-lucide="camera" class="w-4 h-4"></i>
                         <span id="btn-cam-text">Bật Webcam</span>
+                      </button>
+                      <button
+                        id="btn-calibrate"
+                        type="button"
+                        class="px-3.5 py-2 rounded-xl border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 font-bold flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <i data-lucide="crosshair" class="w-4 h-4 text-sky-600"></i>
+                        <span data-i18n="btn_calibrate">Hiệu chuẩn (C)</span>
+                      </button>
+                      <button
+                        id="btn-reset-calibration"
+                        type="button"
+                        class="px-3 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 hover:text-slate-900 font-bold flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <i data-lucide="eraser" class="w-4 h-4 text-slate-600"></i>
+                        <span data-i18n="btn_reset_calibration">Xóa mốc chuẩn</span>
                       </button>
                       <button
                         id="btn-toggle-skeleton"
@@ -1508,7 +1598,7 @@
             <div class="p-1.5 bg-sky-100 text-sky-700 rounded-lg">
               <i data-lucide="sliders" class="w-4 h-4"></i>
             </div>
-            <h3 class="font-bold text-slate-900 text-sm">
+            <h3 data-i18n="settings_title" class="font-bold text-slate-900 text-sm">
               Cài đặt giám sát & Ngưỡng báo động
             </h3>
           </div>
@@ -1522,43 +1612,43 @@
 
         <div class="space-y-3.5 text-xs">
           <div>
-            <label class="block font-bold text-slate-800 mb-1"
+            <label data-i18n="settings_alert_label" class="block font-bold text-slate-800 mb-1"
               >Thời gian ngồi sai kích hoạt cảnh báo (giây)</label
             >
             <input
               id="setting-alert-sec"
               type="number"
               min="1"
-              max="10"
+              max="60"
               value="2"
               class="w-full px-3 py-2 border rounded-xl border-slate-300 text-slate-800 font-bold focus:outline-none focus:border-sky-500"
             />
-            <p class="text-[11px] text-slate-600 font-semibold mt-1">
+            <p data-i18n="settings_alert_hint" class="text-[11px] text-slate-600 font-semibold mt-1">
               Hệ thống sẽ rung chuông nếu phát hiện sai liên tục quá số giây
               này.
             </p>
           </div>
           <div>
-            <label class="block font-bold text-slate-800 mb-1"
-              >Ngưỡng độ tin cậy AI (Confidence)</label
+            <label data-i18n="settings_conf_label" class="block font-bold text-slate-800 mb-1"
+              >Ngưỡng tin cậy Keypoint (Per-session)</label
             >
             <input
               id="setting-conf"
               type="range"
-              min="0.3"
-              max="0.9"
+              min="0.25"
+              max="0.85"
               step="0.05"
-              value="0.45"
+              value="0.35"
               class="w-full accent-sky-600"
             />
             <div
               class="flex justify-between text-[11px] text-slate-700 font-bold mt-0.5"
             >
-              <span>0.30</span>
+              <span>0.25</span>
               <span id="txt-conf-val" class="font-extrabold text-slate-900"
-                >0.45</span
+                >0.35</span
               >
-              <span>0.90</span>
+              <span>0.85</span>
             </div>
           </div>
         </div>
@@ -1566,12 +1656,14 @@
         <div class="pt-3 border-t border-slate-200 flex justify-end gap-2">
           <button
             id="btn-cancel-settings"
+            data-i18n="btn_cancel"
             class="px-3.5 py-1.5 text-xs font-bold rounded-xl text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             Hủy
           </button>
           <button
             id="btn-save-settings"
+            data-i18n="btn_save_settings"
             class="px-4 py-1.5 text-xs font-bold rounded-xl bg-sky-600 hover:bg-sky-700 text-white shadow-xs cursor-pointer"
           >
             Lưu cài đặt
@@ -1585,11 +1677,187 @@
     <!-- ============================================== -->
     <script>
       lucide.createIcons();
-      let currentAlertThresholdSec = 2.0;
+      let currentAlertThresholdSec = Number(
+        localStorage.getItem("alertThresholdSec") || 2,
+      );
+      let currentMinConfidence = Number(
+        localStorage.getItem("minKeypointConf") || 0.35,
+      );
+      let currentLang = localStorage.getItem("appLang") === "en" ? "en" : "vi";
+      let currentView = "dashboard";
+
+      const I18N = {
+        vi: {
+          nav_dashboard: "Tổng quan",
+          nav_analytics: "Phân tích & Biểu đồ",
+          nav_history: "Lịch sử phiên",
+          title_dashboard: "Tổng quan giám sát",
+          title_analytics: "Phân tích & Biểu đồ",
+          title_history: "Lịch sử phiên & Nhật ký vi phạm",
+          page_subtitle: "Theo dõi góc vai, đầu và tư thế ngồi theo thời gian thực",
+          btn_reset_session: "Đặt lại phiên",
+          btn_end_session: "Kết thúc phiên",
+          webcam_title: "Webcam AI Real-time (Góc máy 45°)",
+          cam_idle_title: "Camera đang ở trạng thái nghỉ",
+          cam_idle_desc: "Hệ thống sẽ ước tính khung xương 6 điểm và theo dõi góc nghiêng vai, đầu để nhắc nhở tư thế.",
+          btn_start_cam_now: "Bật Webcam Ngay",
+          btn_start_cam: "Bật Webcam",
+          btn_stop_cam: "Tắt Webcam",
+          btn_calibrate: "Hiệu chuẩn (C)",
+          btn_reset_calibration: "Xóa mốc chuẩn",
+          btn_hide_skeleton: "Ẩn Khung xương",
+          btn_show_skeleton: "Hiện Khung xương",
+          alert_banner_text: "Cảnh báo: Bạn đang ngồi sai tư thế liên tục! Hãy ngồi thẳng lưng lại.",
+          invalid_banner_text: "Không nhận diện đủ cơ thể. Vui lòng ngồi lại vào giữa khung hình.",
+          settings_title: "Cài đặt giám sát & Ngưỡng báo động",
+          settings_alert_label: "Thời gian ngồi sai kích hoạt cảnh báo (giây)",
+          settings_alert_hint: "Hệ thống sẽ rung chuông nếu phát hiện sai liên tục quá số giây này.",
+          settings_conf_label: "Ngưỡng tin cậy Keypoint (Per-session)",
+          btn_cancel: "Hủy",
+          btn_save_settings: "Lưu cài đặt",
+          conn_ready: "Hệ thống sẵn sàng",
+          conn_disconnected: "Mất kết nối (Bấm để thử lại)",
+          badge_waiting: "Chờ khởi động",
+          badge_calib_req: "Chờ hiệu chuẩn [C]",
+          badge_calibrating: "Thu baseline...",
+          badge_no_person: "Trống",
+          badge_low_conf: "Chưa đủ mẫu",
+          badge_correct: "Chuẩn",
+          badge_bad_prefix: "Sai:",
+          status_paused: "Tạm dừng",
+          status_active: "Đang hoạt động",
+          msg_no_history: "Chưa có lịch sử phiên để xuất báo cáo!",
+          msg_cam_error: "Không thể truy cập webcam: ",
+          msg_start_cam_before_calib: "Vui lòng bật webcam trước khi thực hiện hiệu chuẩn!",
+          msg_calib_started: "Bắt đầu thu thập mốc chuẩn... Giữ nguyên tư thế ngồi thẳng!",
+          msg_calib_reset: "Đã xóa mốc chuẩn cá nhân. Nhấn [C] hoặc Hiệu chuẩn để đo lại.",
+          chart_good: "Ngồi đúng",
+          chart_bad: "Ngồi sai",
+          score_wait: "Chờ phiên",
+        },
+        en: {
+          nav_dashboard: "Dashboard",
+          nav_analytics: "Analytics & Charts",
+          nav_history: "Session History",
+          title_dashboard: "Posture Monitor Overview",
+          title_analytics: "Analytics & Charts",
+          title_history: "Session History & Violation Log",
+          page_subtitle: "Real-time shoulder, head angle, and posture monitoring",
+          btn_reset_session: "Reset Session",
+          btn_end_session: "End Session",
+          webcam_title: "Real-time AI Webcam (45° Camera)",
+          cam_idle_title: "Camera is idle",
+          cam_idle_desc: "Estimates 6 upper-body keypoints and tracks shoulder & neck angles in real time.",
+          btn_start_cam_now: "Start Webcam",
+          btn_start_cam: "Start Webcam",
+          btn_stop_cam: "Stop Webcam",
+          btn_calibrate: "Calibrate (C)",
+          btn_reset_calibration: "Reset Baseline",
+          btn_hide_skeleton: "Hide Skeleton",
+          btn_show_skeleton: "Show Skeleton",
+          alert_banner_text: "Alert: Sustained poor posture detected! Please sit upright.",
+          invalid_banner_text: "Incomplete pose keypoints. Please center yourself in the frame.",
+          settings_title: "Monitoring & Alert Settings",
+          settings_alert_label: "Sustained bad-posture alert threshold (seconds)",
+          settings_alert_hint: "Audio/visual alert triggers after continuous bad posture past this threshold.",
+          settings_conf_label: "Keypoint Confidence Threshold (Per-session)",
+          btn_cancel: "Cancel",
+          btn_save_settings: "Save Settings",
+          conn_ready: "System Ready",
+          conn_disconnected: "Disconnected (Click to retry)",
+          badge_waiting: "Idle",
+          badge_calib_req: "Calibrate [C]",
+          badge_calibrating: "Calibrating...",
+          badge_no_person: "No Person",
+          badge_low_conf: "Low Confidence",
+          badge_correct: "Correct",
+          badge_bad_prefix: "Alert:",
+          status_paused: "Paused",
+          status_active: "Active",
+          msg_no_history: "No session history available to export!",
+          msg_cam_error: "Unable to access webcam: ",
+          msg_start_cam_before_calib: "Please start the webcam before calibrating!",
+          msg_calib_started: "Collecting baseline samples... Sit upright and stay steady!",
+          msg_calib_reset: "Personal baseline cleared. Press [C] or Calibrate to re-baseline.",
+          chart_good: "Correct",
+          chart_bad: "Poor Posture",
+          score_wait: "Waiting",
+        },
+      };
+
+      function t(key) {
+        return (I18N[currentLang] && I18N[currentLang][key]) || I18N.vi[key] || key;
+      }
+
+      function applyLanguage(lang) {
+        currentLang = lang === "en" ? "en" : "vi";
+        localStorage.setItem("appLang", currentLang);
+        document.documentElement.lang = currentLang;
+        const langBtn = document.getElementById("btn-lang-toggle");
+        if (langBtn) langBtn.textContent = currentLang.toUpperCase();
+
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          if (key) el.textContent = t(key);
+        });
+
+        const titleEl = document.getElementById("page-title");
+        if (titleEl) {
+          if (currentView === "analytics") titleEl.textContent = t("title_analytics");
+          else if (currentView === "history") titleEl.textContent = t("title_history");
+          else titleEl.textContent = t("title_dashboard");
+        }
+        const camBtnTxt = document.getElementById("btn-cam-text");
+        if (camBtnTxt) {
+          camBtnTxt.textContent = isStreaming ? t("btn_stop_cam") : t("btn_start_cam");
+        }
+        const skelBtnTxt = document.getElementById("btn-skeleton-text");
+        if (skelBtnTxt) {
+          skelBtnTxt.textContent = showSkeleton ? t("btn_hide_skeleton") : t("btn_show_skeleton");
+        }
+        if (typeof postureChart !== "undefined" && postureChart) {
+          postureChart.data.datasets[0].label = t("chart_good");
+          postureChart.data.datasets[1].label = t("chart_bad");
+          postureChart.update("none");
+        }
+      }
+
+      function closeMobileSidebar() {
+        const sidebar = document.getElementById("app-sidebar");
+        const backdrop = document.getElementById("sidebar-backdrop");
+        if (sidebar) sidebar.classList.add("-translate-x-full");
+        if (backdrop) backdrop.classList.add("hidden");
+      }
+
+      function showInlineError(message) {
+        const banner = document.getElementById("error-banner");
+        const textEl = document.getElementById("error-banner-text");
+        if (banner && textEl) {
+          textEl.textContent = String(message || "Unknown error");
+          banner.classList.remove("hidden");
+        }
+      }
+
+      function hideInlineError() {
+        const banner = document.getElementById("error-banner");
+        if (banner) banner.classList.add("hidden");
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
       // =============================
       // ĐIỀU HƯỚNG VIEW (SPA SWITCHER)
       // =============================
       function switchView(viewName) {
+        currentView = viewName;
+        closeMobileSidebar();
         // 1. Ẩn tất cả 3 Views
         document.getElementById("view-dashboard").classList.add("hidden");
         document.getElementById("view-analytics").classList.add("hidden");
@@ -1616,9 +1884,9 @@
         // 5. Cập nhật tiêu đề Topbar & kích hoạt hành vi riêng của từng Tab
         const titleEl = document.getElementById("page-title");
         if (viewName === "dashboard") {
-          if (titleEl) titleEl.innerText = "Tổng quan giám sát";
+          if (titleEl) titleEl.innerText = t("title_dashboard");
         } else if (viewName === "analytics") {
-          titleEl.innerText = "Phân tích & Biểu đồ";
+          titleEl.innerText = t("title_analytics");
 
           if (
             typeof postureChart !== "undefined" &&
@@ -1630,7 +1898,7 @@
             }, 100);
           }
         } else if (viewName === "history") {
-          if (titleEl) titleEl.innerText = "Lịch sử phiên & Nhật ký vi phạm";
+          if (titleEl) titleEl.innerText = t("title_history");
           // Cập nhật lại số liệu KPI và render danh sách phiên từ localStorage
           if (typeof renderHistoryUI === "function") {
             renderHistoryUI();
@@ -1726,6 +1994,9 @@
       let latestPoseResult = null;
       let fpsWindowStart = performance.now();
       let fpsResultCount = 0;
+      let camFpsWindowStart = performance.now();
+      let camFrameCount = 0;
+      let lastVideoTime = -1;
       let latestRoundTripMs = null;
       let latestServerProcessingMs = null;
       let lastStatsRenderAt = 0;
@@ -1735,6 +2006,14 @@
       let lastLoggedLabel = null;
       let lastFrameTime = performance.now();
       let lastStatsData = {};
+      let calibToastTimer = null;
+
+      function clearCalibToastTimer() {
+        if (calibToastTimer !== null) {
+          clearTimeout(calibToastTimer);
+          calibToastTimer = null;
+        }
+      }
 
       // Bộ đếm thời gian phiên cục bộ mượt mà
       let localSessionSeconds = 0;
@@ -2068,14 +2347,15 @@
       function exportHistoryCSV() {
         const sessions = getSavedSessions();
         if (sessions.length === 0) {
-          alert("Chưa có lịch sử phiên để xuất báo cáo!");
+          showInlineError(t("msg_no_history"));
           return;
         }
 
+        const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
         let csv =
           "\uFEFFNgày,Khung Giờ,Thời Lượng,Điểm Công Thái Học,Số Lần Vi Phạm\n";
         sessions.forEach((s) => {
-          csv += `"${s.date}","${s.timeRange}","${s.durationFormatted}",${s.score}%,${s.violationsCount}\n`;
+          csv += `${csvEscape(s.date)},${csvEscape(s.timeRange)},${csvEscape(s.durationFormatted)},${s.score}%,${s.violationsCount}\n`;
         });
 
         const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -2086,11 +2366,12 @@
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
       function exportHistoryExcel() {
         const sessions = getSavedSessions();
         if (sessions.length === 0) {
-          alert("Chưa có lịch sử phiên để xuất báo cáo!");
+          showInlineError(t("msg_no_history"));
           return;
         }
 
@@ -2111,12 +2392,12 @@
         sessions.forEach((s) => {
           table += `
             <tr>
-              <td>#${s.id}</td>
-              <td>${s.date}</td>
-              <td>${s.timeRange}</td>
-              <td>${s.durationFormatted}</td>
-              <td>${s.score}%</td>
-              <td>${s.violationsCount}</td>
+              <td>#${escapeHtml(s.id)}</td>
+              <td>${escapeHtml(s.date)}</td>
+              <td>${escapeHtml(s.timeRange)}</td>
+              <td>${escapeHtml(s.durationFormatted)}</td>
+              <td>${escapeHtml(s.score)}%</td>
+              <td>${escapeHtml(s.violationsCount)}</td>
             </tr>
           `;
         });
@@ -2132,6 +2413,7 @@
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
 
       // Khởi tạo Posture Analytics Chart
@@ -2285,9 +2567,13 @@
         latestPoseResult = null;
         fpsWindowStart = performance.now();
         fpsResultCount = 0;
+        camFpsWindowStart = performance.now();
+        camFrameCount = 0;
+        lastVideoTime = -1;
         latestRoundTripMs = null;
         latestServerProcessingMs = null;
         lastStatsRenderAt = 0;
+        document.getElementById("metric-cam-fps").innerText = "--";
         document.getElementById("metric-fps").innerText = "--";
         document.getElementById("metric-server-latency").innerText = "-- ms";
         document.getElementById("metric-round-trip").innerText = "-- ms";
@@ -2298,7 +2584,7 @@
         setDotBadgeContent(
           postureBadge,
           "w-1.5 h-1.5 rounded-full bg-slate-500",
-          "Chờ khởi động",
+          t("badge_waiting"),
         );
         document.getElementById("invalid-banner").classList.add("hidden");
         postureChart.data.labels = [];
@@ -2327,7 +2613,7 @@
         document.getElementById("stat-score").innerText = "--";
         document.getElementById("stat-score-bar").style.width = "0%";
         const scoreBadge = document.getElementById("badge-score-rating");
-        scoreBadge.innerText = "Chờ phiên";
+        scoreBadge.innerText = t("score_wait");
         scoreBadge.className =
           "text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 uppercase tracking-wide border border-slate-300";
 
@@ -2373,11 +2659,23 @@
         txtConfVal.innerText = e.target.value;
       });
 
+      settingAlertSec.value = String(currentAlertThresholdSec);
+      rangeConf.value = String(currentMinConfidence);
+      txtConfVal.innerText = currentMinConfidence.toFixed(2);
+      txtAlertThresholdLabel.innerText = `> ${currentAlertThresholdSec.toFixed(1)}s`;
+
       btnSaveSettings.addEventListener("click", async () => {
         const s = Math.max(
           1,
           Math.min(Math.trunc(Number(settingAlertSec.value) || 2), 60),
         );
+        const conf = Math.max(
+          0.25,
+          Math.min(Number(rangeConf.value) || 0.35, 0.85),
+        );
+        currentMinConfidence = Number(conf.toFixed(2));
+        localStorage.setItem("minKeypointConf", String(currentMinConfidence));
+
         try {
           if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(
@@ -2386,7 +2684,14 @@
                 seconds: s,
               }),
             );
+            ws.send(
+              JSON.stringify({
+                action: "set_min_confidence",
+                confidence: currentMinConfidence,
+              }),
+            );
             currentAlertThresholdSec = s;
+            localStorage.setItem("alertThresholdSec", String(s));
           } else {
             const response = await fetch("/api/set_alert_threshold", {
               method: "POST",
@@ -2399,12 +2704,13 @@
               throw new Error(data.detail || "Lỗi cập nhật ngưỡng");
 
             currentAlertThresholdSec = Number(data.seconds);
+            localStorage.setItem("alertThresholdSec", String(currentAlertThresholdSec));
           }
 
           modalSettings.classList.add("hidden");
           txtAlertThresholdLabel.innerText = `> ${currentAlertThresholdSec.toFixed(1)}s`;
         } catch (error) {
-          console.error(error);
+          showInlineError(error.message || "Failed to update settings");
         }
       });
 
@@ -2417,12 +2723,40 @@
         localStorage.setItem("darkMode", darkMode);
       });
 
+      // Language Toggle (VI / EN)
+      const btnLangToggle = document.getElementById("btn-lang-toggle");
+      if (btnLangToggle) {
+        btnLangToggle.addEventListener("click", () => {
+          applyLanguage(currentLang === "vi" ? "en" : "vi");
+        });
+      }
+
+      // Mobile Sidebar Drawer
+      const btnMobileMenu = document.getElementById("btn-mobile-menu");
+      const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+      if (btnMobileMenu) {
+        btnMobileMenu.addEventListener("click", () => {
+          const sidebar = document.getElementById("app-sidebar");
+          const backdrop = document.getElementById("sidebar-backdrop");
+          if (sidebar) sidebar.classList.toggle("-translate-x-full");
+          if (backdrop) backdrop.classList.toggle("hidden");
+        });
+      }
+      if (sidebarBackdrop) {
+        sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+      }
+
+      const btnErrorDismiss = document.getElementById("btn-error-dismiss");
+      if (btnErrorDismiss) {
+        btnErrorDismiss.addEventListener("click", hideInlineError);
+      }
+
       // Skeleton & Sound
       btnToggleSkeleton.addEventListener("click", () => {
         showSkeleton = !showSkeleton;
         document.getElementById("btn-skeleton-text").innerText = showSkeleton
-          ? "Ẩn Khung xương"
-          : "Hiện Khung xương";
+          ? t("btn_hide_skeleton")
+          : t("btn_show_skeleton");
       });
 
       document
@@ -2486,13 +2820,30 @@
 
         socket.onopen = () => {
           if (ws !== socket) return;
+          hideInlineError();
           setDotBadgeContent(
             connStatus,
             "w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse",
-            "Hệ thống sẵn sàng",
+            t("conn_ready"),
           );
           connStatus.className =
-            "inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-white/95 text-emerald-800 border border-emerald-300 shadow-2xs";
+            "inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-white/95 text-emerald-800 border border-emerald-300 shadow-2xs cursor-pointer";
+          if (currentAlertThresholdSec !== 2.0) {
+            socket.send(
+              JSON.stringify({
+                action: "set_alert_threshold",
+                seconds: currentAlertThresholdSec,
+              }),
+            );
+          }
+          if (Math.abs(currentMinConfidence - 0.35) > 0.001) {
+            socket.send(
+              JSON.stringify({
+                action: "set_min_confidence",
+                confidence: currentMinConfidence,
+              }),
+            );
+          }
           sendFrame();
         };
 
@@ -2501,11 +2852,11 @@
           ws = null;
           setDotBadgeContent(
             connStatus,
-            "w-1.5 h-1.5 rounded-full bg-slate-500",
-            "Mất kết nối",
+            "w-1.5 h-1.5 rounded-full bg-rose-500",
+            t("conn_disconnected"),
           );
           connStatus.className =
-            "inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-slate-100 text-slate-700 border border-slate-300";
+            "inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-full bg-rose-50 text-rose-700 border border-rose-300 cursor-pointer";
           frameInFlight = false;
           if (!isPageUnloading && !reconnectTimer) {
             reconnectTimer = setTimeout(() => {
@@ -2513,6 +2864,11 @@
               initWebSocket();
             }, 2000);
           }
+        };
+
+        socket.onerror = () => {
+          if (ws !== socket) return;
+          showInlineError(t("conn_disconnected"));
         };
 
         socket.onmessage = (event) => {
@@ -2578,6 +2934,8 @@
           }
           latestPoseResult = null;
           fpsResultCount = 0;
+          camFrameCount = 0;
+          lastVideoTime = -1;
           if (sessionClockInterval) {
             clearInterval(sessionClockInterval);
             sessionClockInterval = null;
@@ -2587,16 +2945,19 @@
           }
           isStreaming = false;
           stopRenderLoop();
-          btnCamText.innerText = "Bật Webcam";
+          btnCamText.innerText = t("btn_start_cam");
+          document.getElementById("metric-cam-fps").innerText = "--";
+          document.getElementById("metric-fps").innerText = "--";
           camPlaceholder.classList.remove("hidden");
           alertBanner.classList.add("hidden");
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           document.getElementById("analytics-summary-status").innerText =
-            "Tạm dừng";
+            t("status_paused");
           return;
         }
 
         try {
+          hideInlineError();
           stream = await navigator.mediaDevices.getUserMedia({
             video: { width: 640, height: 480 },
           });
@@ -2605,10 +2966,10 @@
           isStreaming = true;
           startRenderLoop();
           sessionStartTime = new Date();
-          btnCamText.innerText = "Tắt Webcam";
+          btnCamText.innerText = t("btn_stop_cam");
           camPlaceholder.classList.add("hidden");
           document.getElementById("analytics-summary-status").innerText =
-            "Đang hoạt động";
+            t("status_active");
           if (isOnBreak) stopBreakTimer();
 
           video.onloadedmetadata = () => {
@@ -2618,6 +2979,9 @@
             captureCanvas.height = video.videoHeight;
             fpsWindowStart = performance.now();
             fpsResultCount = 0;
+            camFpsWindowStart = performance.now();
+            camFrameCount = 0;
+            lastVideoTime = -1;
             sendFrame();
           };
 
@@ -2629,7 +2993,7 @@
             }, 1000);
           }
         } catch (err) {
-          alert("Lỗi khi mở webcam: " + err.message);
+          showInlineError(t("msg_cam_error") + (err && err.message ? err.message : err));
         }
       }
 
@@ -2675,6 +3039,18 @@
           canvas.height > 0
         ) {
           lastVideoRenderAt = renderNow;
+          if (video.currentTime !== lastVideoTime) {
+            lastVideoTime = video.currentTime;
+            camFrameCount++;
+          }
+          const camElapsed = renderNow - camFpsWindowStart;
+          if (camElapsed >= 1000) {
+            const camFps = (camFrameCount * 1000) / camElapsed;
+            const camEl = document.getElementById("metric-cam-fps");
+            if (camEl) camEl.innerText = camFps.toFixed(1);
+            camFpsWindowStart = renderNow;
+            camFrameCount = 0;
+          }
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           if (latestPoseResult) drawSkeleton(latestPoseResult);
         }
@@ -2776,24 +3152,30 @@
         // [V03 MỚI] XỬ LÝ TIẾN TRÌNH HIỆU CHUẨN PERSONAL BASELINE
         const toast = document.getElementById("toast-calibrate");
         const toastText = document.getElementById("toast-calibrate-text");
+        const invalidBanner = document.getElementById("invalid-banner");
+        const badgePosture = document.getElementById("badge-posture");
 
         // 1. Nếu hệ thống yêu cầu hiệu chuẩn mốc chuẩn ban đầu
         if (res.status === "CALIBRATION_REQUIRED") {
+          clearCalibToastTimer();
+          if (invalidBanner) invalidBanner.classList.add("hidden");
+          alertBanner.classList.add("hidden");
           if (toast && toastText) {
             toastText.innerText =
-              "⚠️ Hãy ngồi thẳng lưng và nhấn phím [C] để hiệu chuẩn mốc chuẩn!";
+              currentLang === "en"
+                ? "Sit upright and press [C] or Calibrate to record your personal baseline!"
+                : "⚠️ Hãy ngồi thẳng lưng và nhấn phím [C] để hiệu chuẩn mốc chuẩn!";
             toast.className =
               "absolute top-4 inset-x-8 bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all";
             toast.classList.remove("hidden");
           }
-          const badgePosture = document.getElementById("badge-posture");
           if (badgePosture) {
             badgePosture.className =
               "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 transition-all";
             setDotBadgeContent(
               badgePosture,
               "w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse",
-              "Chờ hiệu chuẩn [C]",
+              t("badge_calib_req"),
             );
           }
           return;
@@ -2801,36 +3183,82 @@
 
         // 2. Nếu đang trong tiến trình thu đủ 30 mẫu Baseline
         if (res.status === "CALIBRATING") {
+          clearCalibToastTimer();
+          if (invalidBanner) invalidBanner.classList.add("hidden");
+          alertBanner.classList.add("hidden");
           if (toast && toastText) {
-            toastText.innerText = `⏳ ${res.message || "Đang thu thập mốc chuẩn... Giữ nguyên tư thế ngồi thẳng!"}`;
+            toastText.innerText = `⏳ ${res.message || t("msg_calib_started")}`;
             toast.className =
               "absolute top-4 inset-x-8 bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 animate-pulse transition-all";
             toast.classList.remove("hidden");
           }
-          const badgePosture = document.getElementById("badge-posture");
           if (badgePosture) {
             badgePosture.className =
               "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-sky-100 text-sky-800 border border-sky-300 transition-all";
             setDotBadgeContent(
               badgePosture,
               "w-1.5 h-1.5 rounded-full bg-sky-500 animate-ping",
-              "Thu baseline...",
+              t("badge_calibrating"),
             );
           }
           return;
         }
 
-        // 3. Khi vừa hoàn thành hiệu chuẩn thành công
+        // 3. Nếu mẫu calibration bị từ chối (quay đầu / nghiêng vai)
+        if (res.status === "CALIBRATION_SAMPLE_REJECTED") {
+          clearCalibToastTimer();
+          if (invalidBanner) invalidBanner.classList.add("hidden");
+          alertBanner.classList.add("hidden");
+          if (toast && toastText) {
+            toastText.innerText = `⚠️ ${res.message || "Mẫu hiệu chuẩn chưa thẳng, giữ thẳng đầu và vai!"}`;
+            toast.className =
+              "absolute top-4 inset-x-8 bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all";
+            toast.classList.remove("hidden");
+          }
+          if (badgePosture) {
+            badgePosture.className =
+              "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300 transition-all";
+            setDotBadgeContent(
+              badgePosture,
+              "w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse",
+              t("badge_calibrating"),
+            );
+          }
+          return;
+        }
+
+        // 4. Khi vừa hoàn thành hiệu chuẩn thành công
         if (res.status === "CALIBRATED") {
+          clearCalibToastTimer();
+          if (invalidBanner) invalidBanner.classList.add("hidden");
+          alertBanner.classList.add("hidden");
           if (toast && toastText) {
             toastText.innerText =
-              "✅ Đã thiết lập mốc chuẩn cá nhân (Baseline) thành công! Bắt đầu giám sát.";
+              currentLang === "en"
+                ? "✅ Personal Baseline calibrated! Live monitoring active."
+                : "✅ Đã thiết lập mốc chuẩn cá nhân (Baseline) thành công! Bắt đầu giám sát.";
             toast.className =
               "absolute top-4 inset-x-8 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all";
-            setTimeout(() => {
+            toast.classList.remove("hidden");
+            calibToastTimer = setTimeout(() => {
+              calibToastTimer = null;
               toast.classList.add("hidden");
             }, 3000);
           }
+          if (badgePosture) {
+            badgePosture.className =
+              "inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-2xs transition-all";
+            setDotBadgeContent(
+              badgePosture,
+              "w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse",
+              t("badge_correct"),
+            );
+          }
+          return;
+        }
+
+        if (toast && calibToastTimer === null) {
+          toast.classList.add("hidden");
         }
 
         // -----------------------------------
@@ -2845,8 +3273,6 @@
         ]);
         const neutralStatuses = new Set([
           "LOW_CONFIDENCE",
-          "CALIBRATION_SAMPLE_REJECTED",
-          "CALIBRATED",
           "ERROR",
         ]);
         const hasData =
@@ -2872,7 +3298,7 @@
 
         if (!hasData || scoreVal === undefined || scoreVal === null) {
           scoreEl.innerText = "--";
-          ratingBadge.innerText = "Chờ phiên";
+          ratingBadge.innerText = t("score_wait");
           ratingBadge.className =
             "text-[9px] font-extrabold px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-700 uppercase tracking-wide border border-slate-300";
           scoreBar.style.width = "0%";
@@ -2949,9 +3375,6 @@
         // 4. Badge tư thế & Gợi ý (Đã thêm xử lý Invalid Detection)
         }
 
-        const badgePosture = document.getElementById("badge-posture");
-        const invalidBanner = document.getElementById("invalid-banner");
-
         const isInvalid =
           res.is_valid === false ||
           neutralStatuses.has(res.status) ||
@@ -2968,11 +3391,13 @@
           setDotBadgeContent(
             badgePosture,
             "w-1.5 h-1.5 rounded-full bg-slate-500",
-            "Trống",
+            t("badge_no_person"),
           );
           alertBanner.classList.add("hidden");
           tipText1.innerText =
-            "Hãy ngồi vào khung hình để camera bắt đầu nhận diện.";
+            currentLang === "en"
+              ? "Sit inside the camera frame to start posture detection."
+              : "Hãy ngồi vào khung hình để camera bắt đầu nhận diện.";
         } else if (isInvalid) {
           if (invalidBanner) invalidBanner.classList.remove("hidden");
           alertBanner.classList.add("hidden");
@@ -2981,10 +3406,12 @@
           setDotBadgeContent(
             badgePosture,
             "w-1.5 h-1.5 rounded-full bg-amber-500",
-            "Chưa đủ mẫu",
+            t("badge_low_conf"),
           );
           tipText1.innerText =
-            "⚠️ Hãy điều chỉnh góc camera để thấy rõ mặt và 2 bên vai của bạn.";
+            currentLang === "en"
+              ? "Adjust camera angle so your face and both shoulders are clearly visible."
+              : "⚠️ Hãy điều chỉnh góc camera để thấy rõ mặt và 2 bên vai của bạn.";
         } else if (label === "correct") {
           if (invalidBanner) invalidBanner.classList.add("hidden");
           badgePosture.className =
@@ -2992,11 +3419,13 @@
           setDotBadgeContent(
             badgePosture,
             "w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse",
-            "Chuẩn",
+            t("badge_correct"),
           );
           alertBanner.classList.add("hidden");
           tipText1.innerText =
-            "Tư thế rất tốt! Giữ vững khoảng cách mắt tới màn hình.";
+            currentLang === "en"
+              ? "Great posture! Maintain comfortable eye-to-screen distance."
+              : "Tư thế rất tốt! Giữ vững khoảng cách mắt tới màn hình.";
         } else if (validPostureLabels.has(label)) {
           if (invalidBanner) invalidBanner.classList.add("hidden");
           badgePosture.className =
@@ -3004,7 +3433,7 @@
           setDotBadgeContent(
             badgePosture,
             "w-1.5 h-1.5 rounded-full bg-rose-600 animate-ping",
-            `Sai: ${label}`,
+            `${t("badge_bad_prefix")} ${label}`,
           );
 
           if (
@@ -3115,20 +3544,85 @@
 
       function exportReportCSV() {
         const stats = lastStatsData || {};
+        const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
         const csvContent =
-          "data:text/csv;charset=utf-8," +
-          "ThoiGian,TongGiay,NgayTao,DiemCongThaiHoc,SoLanCanhBao\n" +
-          `${new Date().toLocaleTimeString()},${localSessionSeconds},${new Date().toLocaleDateString("vi-VN")},${stats.ergonomics_score || 0}%,${stats.alert_count || 0}`;
-        const encodedUri = encodeURI(csvContent);
+          "\uFEFFTime,DurationSeconds,Date,ErgonomicsScorePct,AlertCount,CorrectSeconds,BadSeconds\n" +
+          [
+            csvEscape(new Date().toLocaleTimeString()),
+            localSessionSeconds,
+            csvEscape(new Date().toLocaleDateString("vi-VN")),
+            `${stats.ergonomics_score ?? 0}%`,
+            stats.alert_count || 0,
+            stats.correct_seconds ?? 0,
+            stats.bad_seconds ?? 0,
+          ].join(",");
+        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
+        link.setAttribute("href", url);
         link.setAttribute("download", `Posture_Summary_${Date.now()}.csv`);
         document.body.appendChild(link);
         link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      function triggerCalibration() {
+        const toast = document.getElementById("toast-calibrate");
+        const toastText = document.getElementById("toast-calibrate-text");
+
+        if (!isStreaming) {
+          if (toast && toastText) {
+            toastText.innerText = t("msg_start_cam_before_calib");
+            toast.className =
+              "absolute top-4 inset-x-8 bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all";
+            toast.classList.remove("hidden");
+            setTimeout(() => toast.classList.add("hidden"), 3000);
+          }
+          return;
+        }
+
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ action: "calibrate" }));
+        }
+        playBeep();
+
+        if (toast && toastText) {
+          toastText.innerText = t("msg_calib_started");
+          toast.className =
+            "absolute top-4 inset-x-8 bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 animate-pulse transition-all";
+          toast.classList.remove("hidden");
+        }
+      }
+
+      function triggerResetCalibration() {
+        const toast = document.getElementById("toast-calibrate");
+        const toastText = document.getElementById("toast-calibrate-text");
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ action: "reset_calibration" }));
+        }
+        if (toast && toastText) {
+          toastText.innerText = t("msg_calib_reset");
+          toast.className =
+            "absolute top-4 inset-x-8 bg-gradient-to-r from-slate-700 to-slate-800 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all";
+          toast.classList.remove("hidden");
+          setTimeout(() => toast.classList.add("hidden"), 3000);
+        }
+      }
+
+      const btnCalibrate = document.getElementById("btn-calibrate");
+      if (btnCalibrate) btnCalibrate.addEventListener("click", triggerCalibration);
+      const btnResetCalib = document.getElementById("btn-reset-calibration");
+      if (btnResetCalib) btnResetCalib.addEventListener("click", triggerResetCalibration);
+      if (connStatus) {
+        connStatus.addEventListener("click", () => {
+          if (!ws || ws.readyState === WebSocket.CLOSED) initWebSocket();
+        });
       }
 
       btnModalCsv.addEventListener("click", exportReportCSV);
 
+      applyLanguage(currentLang);
       initWebSocket();
       window.addEventListener("beforeunload", () => {
         isPageUnloading = true;
@@ -3155,33 +3649,7 @@
         const key = e.key.toUpperCase();
         // XỬ LÝ PHÍM C: HIỆU CHUẨN MỐC TƯ THẾ (CALIBRATION)
         if (key === "C") {
-          const toast = document.getElementById("toast-calibrate");
-          const toastText = document.getElementById("toast-calibrate-text");
-
-          if (!isStreaming) {
-            if (toast && toastText) {
-              toastText.innerText =
-                "Vui lòng bật webcam trước khi thực hiện hiệu chuẩn!";
-              toast.className =
-                "absolute top-4 inset-x-8 bg-gradient-to-r from-amber-600 to-orange-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 transition-all";
-              toast.classList.remove("hidden");
-              setTimeout(() => toast.classList.add("hidden"), 3000);
-            }
-            return;
-          }
-
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ action: "calibrate" }));
-          }
-          playBeep();
-
-          if (toast && toastText) {
-            toastText.innerText =
-              "🎯 Bắt đầu thu thập mốc chuẩn... Vui lòng ngồi thẳng lưng trong 2 giây!";
-            toast.className =
-              "absolute top-4 inset-x-8 bg-gradient-to-r from-sky-600 to-indigo-600 text-white text-xs py-2.5 px-4 rounded-xl shadow-lg border border-white/20 flex items-center justify-between z-30 animate-pulse transition-all";
-            toast.classList.remove("hidden");
-          }
+          triggerCalibration();
         } else if (key === "R") {
           resetSessionData();
         } else if (key === "Q" || e.key === "Escape") {

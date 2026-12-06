@@ -10,11 +10,23 @@ Real-time webcam posture monitoring application built with **FastAPI**, **WebSoc
 
 - **Role:** **Backend & Real-Time Application Engineer (Team of 3)**
 - **Direct Ownership:**
-  - FastAPI + WebSocket real-time streaming server (`app/app.py`) with per-connection `PostureSessionState` isolation, `asyncio.to_thread` non-blocking inference offloading, payload size capping (`2 MB`), restricted CORS, and safe server-side error handling.
-  - Real-time post-processing and tracking modules: `TemporalMonitor` (sliding-window majority vote, hysteresis, conservative Yaw Gating) and monotonic wall-clock `SessionStatistics` (`src/temporal_monitor.py`, `src/session_statistics.py`).
-  - One-frame-in-flight / latest-frame-wins browser client & dashboard (`app/templates/index.html`) plus unit, contract, and WebSocket concurrency tests (`tests/`).
+  - FastAPI + WebSocket real-time streaming server (`app/app.py`) with per-connection `PostureSessionState` isolation, startup model warm-up, bounded concurrent inference semaphore & timeouts, connection capping (`MAX_WS_CONNECTIONS`), `asyncio.to_thread` offloading, payload size capping (`2 MB`), restricted CORS, and safe server-side error handling.
+  - Real-time post-processing, calibration sanity checks, and tracking modules (`src/inference.py`, `src/posture_predictor.py`, `src/temporal_monitor.py`, `src/session_statistics.py`).
+  - One-frame-in-flight / latest-frame-wins bilingual (`VI`/`EN`) responsive dashboard (`app/templates/index.html`) plus unit, robustness, contract, and WebSocket concurrency tests (`tests/`).
 - **Collaborative Team Scope (Team of 3):**
   - Experimental dataset collection across 14 subjects (16 recordings), RAW12/REP13 geometric feature design, and nested Leave-One-Person-Out (LOPO) cross-validation experiments (`notebooks/01_eda_dataset.ipynb`, `notebooks/02_training_experiments.ipynb`).
+
+---
+
+## Dashboard Preview & Demo Workflow
+
+![Smart Posture Monitor Dashboard](docs/dashboard_preview.png)
+
+1. Start the FastAPI server and open `http://127.0.0.1:8000` (toggle `VI`/`EN` and Light/Dark mode in the top bar).
+2. Click **Start Webcam** (does **not** persist webcam frames to disk by default).
+3. Sit upright facing the ~45° left-side camera and press **`C`** (or click **Calibrate (C)**) to record 30 valid `correct` frames (head turns and tilted shoulders are automatically rejected during calibration).
+4. Monitor live posture badge, ergonomics score, 3 ergonomic angles, **Camera FPS vs AI Inference FPS**, Server/E2E latency, and export session summaries/history to CSV.
+5. Press **Reset Baseline** (`reset_calibration`) to re-calibrate or **Reset Session** (`R`) to clear counters while preserving your personal baseline.
 
 ---
 
@@ -58,6 +70,20 @@ Evaluated via **nested Leave-One-Person-Out (LOPO)** CV (`person_id` grouping, 0
 
 ![SVM RBF Normalized OOF Confusion Matrix](results/v03_lopo/confusion_matrix_normalized_svm_rbf.png)
 
+### Runtime Benchmark Summary (CPU, `640x480` JPEG)
+
+Full methodology, `imgsz` sweep, `1/2/4/8` WebSocket concurrency metrics, and LOPO weak-subject error analysis are documented in [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md).
+
+| Benchmark | BEFORE (`64bbd8a`) | AFTER (Clean Host) | AFTER (Final + Locks, WSL2 Active) |
+|---|---:|---:|---:|
+| First-frame cold inference | `6,497.6 ms` | **`200.3 ms`** | **`770.8 ms`** *(RSS `490.7 MB`)* |
+| First WebSocket frame (fresh `uvicorn`) | `19,825.0 ms` | **`103.8 ms`** | **`139.0 ms`** |
+| `PosturePredictor.predict()` p50 | `11.43 ms` | **`3.48 ms`** | **`4.11 ms`** |
+| Single-frame E2E p50 / p95 | `202.4 ms` / `467.2 ms` (`4.94 FPS`) | **`148.5 ms` / `211.3 ms`** (`6.73 FPS`) | `685.7 ms` / `1,844.3 ms` (`1.46 FPS`) |
+| 8 concurrent WS sessions (p50 / agg FPS) | `2,233.5 ms` / `3.48 FPS` | **`1,201.2 ms` / `6.42 FPS`** | `3,085.8 ms` / `2.34 FPS` |
+
+Verified end-to-end with **56/56 pytest**, headless Chrome fake-webcam E2E, and non-root Docker build/smoke test (`2.89 GB`, `uid=10001(appuser)`).
+
 ---
 
 ## Quickstart
@@ -80,8 +106,10 @@ python -m uvicorn app.app:app --host 127.0.0.1 --port 8000
 
 Open `http://127.0.0.1:8000` in your browser, start the webcam, sit upright, and press **`C`** to collect 30 `correct` calibration frames.
 
-Optional environment variable:
+Optional environment variables:
 - `ALLOWED_ORIGINS`: comma-separated CORS origins (defaults to `http://localhost:8000,http://127.0.0.1:8000`).
+- `YOLO_IMGSZ`: YOLO inference resolution (defaults to `640`; e.g., `320` for higher CPU FPS).
+- `MAX_WS_CONNECTIONS`, `MAX_CONCURRENT_INFERENCES`, `INFERENCE_TIMEOUT_SECONDS`: server concurrency and backpressure limits.
 
 ### 2. Docker (CPU)
 

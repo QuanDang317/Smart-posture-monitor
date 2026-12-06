@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.base import BaseEstimator
 
 
 class PosturePredictor:
@@ -126,10 +128,19 @@ class PosturePredictor:
                 "Số feature model mong đợi không khớp metadata."
             )
 
+        model_feature_names = getattr(self.model, "feature_names_in_", None)
+        if model_feature_names is not None:
+            if [str(x) for x in model_feature_names] != self.feature_columns:
+                raise RuntimeError(
+                    "Thứ tự/tên feature của model không khớp training metadata."
+                )
+
         if not self.id_to_label:
             raise RuntimeError(
                 "Không tìm thấy label mapping trong metadata."
             )
+
+        self._use_numpy_input = isinstance(self.model, BaseEstimator)
 
     def _validate_rep_features(
         self,
@@ -182,17 +193,29 @@ class PosturePredictor:
             rep_features
         )
 
-        # Giữ đúng feature names/order giống lúc training.
-        X_live = pd.DataFrame(
-            [features],
-            columns=self.feature_columns,
-        )
-
-        pred_id = int(
-            np.asarray(
-                self.model.predict(X_live)
-            ).reshape(-1)[0]
-        )
+        # Giữ đúng feature names/order giống lúc training; tránh tạo DataFrame
+        # mỗi frame cho sklearn estimators sau khi đã xác minh contract lúc load.
+        if self._use_numpy_input:
+            X_live: np.ndarray | pd.DataFrame = features.reshape(1, -1)
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="X does not have valid feature names*",
+                    category=UserWarning,
+                )
+                pred_id = int(
+                    np.asarray(self.model.predict(X_live)).reshape(-1)[0]
+                )
+                probability = self._predict_probability(X_live, pred_id)
+        else:
+            X_live = pd.DataFrame(
+                [features],
+                columns=self.feature_columns,
+            )
+            pred_id = int(
+                np.asarray(self.model.predict(X_live)).reshape(-1)[0]
+            )
+            probability = self._predict_probability(X_live, pred_id)
 
         if pred_id not in self.id_to_label:
             raise RuntimeError(
@@ -200,11 +223,6 @@ class PosturePredictor:
             )
 
         raw_label = self.id_to_label[pred_id]
-
-        probability = self._predict_probability(
-            X_live,
-            pred_id,
-        )
 
         return {
             "status": "OK",
@@ -219,7 +237,7 @@ class PosturePredictor:
 
     def _predict_probability(
         self,
-        X_live: pd.DataFrame,
+        X_live: np.ndarray | pd.DataFrame,
         pred_id: int,
     ) -> float | None:
         """

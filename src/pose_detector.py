@@ -63,6 +63,7 @@ class PoseDetector:
         model_path=None,
         person_conf_threshold=0.5,
         device=None,
+        imgsz=640,
     ):
         """
         model_path:
@@ -76,6 +77,9 @@ class PoseDetector:
 
         device:
             Thiết bị inference ('cpu', 'cuda', hoặc None/auto).
+
+        imgsz:
+            Kích thước đầu vào YOLO Pose (mặc định 640 để giữ nguyên accuracy V03).
         """
 
         # =====================================================
@@ -124,6 +128,14 @@ class PoseDetector:
             person_conf_threshold
         )
         self.device = _resolve_device(device)
+        if int(imgsz) <= 0:
+            raise ValueError(f"imgsz phải > 0, nhận được {imgsz}")
+        self.imgsz = int(imgsz)
+
+    def warmup(self, width: int = 640, height: int = 480) -> None:
+        """Chạy 1 frame giả để làm nóng PyTorch/YOLO trước khi nhận kết nối thật."""
+        dummy = np.zeros((height, width, 3), dtype=np.uint8)
+        self.detect(dummy)
 
     # =========================================================
     # Main function
@@ -188,6 +200,7 @@ class PoseDetector:
         predict_kwargs = {
             "source": frame,
             "conf": self.person_conf_threshold,
+            "imgsz": self.imgsz,
             "verbose": False,
         }
         if self.device is not None:

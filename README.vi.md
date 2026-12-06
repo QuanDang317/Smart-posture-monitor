@@ -1,8 +1,44 @@
-# Smart Posture Monitor
+# Smart Posture Monitor (V03)
 
-Smart Posture Monitor là hệ thống giám sát tư thế ngồi theo thời gian thực, sử dụng **YOLO Pose** để trích xuất keypoints phần thân trên, kết hợp **Personal Calibration**, biểu diễn đặc trưng **REP13**, mô hình **SVM RBF** và **Temporal Smoothing** để nhận diện tư thế ổn định hơn trên webcam.
+Smart Posture Monitor là hệ thống giám sát tư thế ngồi theo thời gian thực, sử dụng **YOLO Pose** để trích xuất keypoints phần thân trên, kết hợp **Personal Calibration**, biểu diễn đặc trưng **REP13**, mô hình **SVM (RBF)** và **Temporal Smoothing + Yaw Gating** trên dashboard web **FastAPI + WebSocket**.
 
-Phiên bản hiện tại là **V03 — RAW12 + Personal Calibration + REP13 + Realtime Web Dashboard**.
+> English documentation: See [README.md](README.md) and [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md).
+
+---
+
+## Vai trò cá nhân & Phạm vi nhóm (Nhóm 3 người)
+
+- **Vai trò cá nhân:** **Backend & Real-Time Application Engineer (Nhóm 3 thành viên)**
+- **Phạm vi trực tiếp phụ trách:**
+  - Server **FastAPI + WebSocket** (`app/app.py`) với cơ chế cô lập `PostureSessionState` theo từng kết nối, startup warm-up, `asyncio.BoundedSemaphore` + timeout, giới hạn kết nối (`MAX_WS_CONNECTIONS`), offload qua `asyncio.to_thread()`, giới hạn payload `2 MB`, CORS chặt chẽ và xử lý lỗi an toàn.
+  - Pipeline xử lý hậu dự đoán, kiểm tra tư thế calibration và thống kê phiên (`src/inference.py`, `src/posture_predictor.py`, `src/temporal_monitor.py`, `src/session_statistics.py`).
+  - Dashboard web responsive song ngữ **VI / EN**, chế độ Sáng/Tối, tách **Camera FPS vs AI FPS**, one-frame-in-flight (`app/templates/index.html`) cùng bộ test tự động (`tests/`).
+- **Phạm vi phối hợp nhóm (3 thành viên):**
+  - Thu thập dataset 14 người (16 recordings), thiết kế bộ đặc trưng hình học RAW12/REP13 và chạy thực nghiệm nested Leave-One-Person-Out (LOPO) (`notebooks/01_eda_dataset.ipynb`, `notebooks/02_training_experiments.ipynb`).
+
+---
+
+## Ảnh giao diện & Quy trình Demo
+
+![Smart Posture Monitor Dashboard](docs/dashboard_preview.png)
+
+1. Khởi chạy server FastAPI và mở `http://127.0.0.1:8000` (chọn ngôn ngữ `VI`/`EN` và giao diện Sáng/Tối ở thanh trên cùng).
+2. Bấm **Bật Webcam** (hệ thống **không** lưu frame webcam xuống đĩa mặc định).
+3. Ngồi thẳng trước camera đặt góc ~45° bên trái và nhấn phím **`C`** (hoặc nút **Hiệu chuẩn (C)**) để thu 30 frame `correct` làm mốc cá nhân (các frame quay đầu hoặc nghiêng vai quá mức sẽ tự động bị từ chối khi calibration).
+4. Theo dõi nhãn tư thế, điểm công thái học, 3 góc đo thời gian thực, phân tách **Cam FPS vs AI FPS**, độ trễ Server/E2E và xuất báo cáo CSV.
+5. Bấm **Xóa mốc chuẩn** để hiệu chuẩn lại hoặc **Đặt lại phiên** (`R`) để reset bộ đếm mà vẫn giữ nguyên baseline.
+
+---
+
+## Kiến trúc hệ thống
+
+```mermaid
+flowchart LR
+    C["Browser Client<br/>One-Frame-in-Flight (VI/EN)"] -->|"WebSocket JSON<br/>(<= 2 MB payload cap)"| WS["FastAPI /ws/stream<br/>Bounded Semaphore + Timeout"]
+    WS -->|"asyncio.to_thread()"| LOCK["SharedPostureAssets<br/>(Read-Only YOLO Pose + SVM RBF<br/>+ Threading Lock)"]
+    LOCK -->|"RAW12 -> REP13 -> Raw Label"| SESS["Per-Connection<br/>PostureSessionState<br/>(PersonalCalibration +<br/>TemporalMonitor +<br/>SessionStatistics)"]
+    SESS -->|"Smoothed Posture +<br/>Angles + KPIs JSON"| C
+```
 
 ---
 
@@ -639,50 +675,53 @@ python scripts/test_webcam_model.py `
 
 ---
 
-## 18. Tests
+## 18. Tests & Benchmark thực tế
 
-Runtime tests:
+Chạy toàn bộ unit test, contract test, robustness và WebSocket isolation offline (không cần webcam thật):
 
-```powershell
-python -m pytest -q -p no:cacheprovider `
-  tests/test_temporal_monitor.py `
-  tests/test_session_statistics.py
-```
-
-Kết quả của runtime patch:
-
-```text
-10 passed in 0.02s
-```
-
-Kiểm tra thêm:
-
-```text
+```bash
 python -m compileall -q src app
+python -m pytest tests/ -q
 ```
 
-Một số test legacy của repository vẫn mô tả API từ các phiên bản RAW29 / DELTA29 trước V03 và có thể không còn khớp với pipeline final RAW12 / REP13.
+### Tóm tắt Benchmark Runtime (CPU, `640x480` JPEG)
+
+Chi tiết phương pháp đo, khảo sát `imgsz`, concurrency `1/2/4/8` WebSocket sessions và phân tích lỗi trên các subject yếu được ghi đầy đủ trong [docs/BENCHMARK_REPORT.md](docs/BENCHMARK_REPORT.md).
+
+| Chỉ số | BEFORE (`64bbd8a`) | AFTER (Host rảnh) | AFTER (Bản cuối + Locks, WSL2 chạy nền) |
+|---|---:|---:|---:|
+| Frame đầu tiên cold inference | `6,497.6 ms` | **`200.3 ms`** | **`770.8 ms`** *(RSS `490.7 MB`)* |
+| Frame WebSocket đầu tiên (server mới bật) | `19,825.0 ms` | **`103.8 ms`** | **`139.0 ms`** |
+| `PosturePredictor.predict()` p50 | `11.43 ms` | **`3.48 ms`** | **`4.11 ms`** |
+| Single-frame E2E p50 / p95 | `202.4 ms` / `467.2 ms` (`4.94 FPS`) | **`148.5 ms` / `211.3 ms`** (`6.73 FPS`) | `685.7 ms` / `1,844.3 ms` (`1.46 FPS`) |
+| 8 WebSocket sessions đồng thời (p50 / agg FPS) | `2,233.5 ms` / `3.48 FPS` | **`1,201.2 ms` / `6.42 FPS`** | `3,085.8 ms` / `2.34 FPS` |
+
+Đã nghiệm thu bằng **56/56 pytest**, Chrome fake-webcam E2E, và Docker non-root build/smoke test (`2.89 GB`, `uid=10001(appuser)`).
+
+### Đánh giá LOPO & Pooled OOF (14 người / 4 lớp / 3,976 mẫu sau calibration)
+
+- **Mean LOPO Macro-F1:** **92.0%** (`0.9199 ± 0.1100`), **Worst-subject Macro-F1:** **0.6719** (`person02`).
+- **Pooled OOF Macro-F1:** **93.63%** (`OOF Accuracy = 93.69%`), **Recall lớp `lean_right`:** **88.04%**.
 
 ---
 
-## 19. Research / retraining
+## 19. Research / retraining & Docker
 
-Chạy notebook theo thứ tự:
+Khi có bộ dữ liệu `data/processed/features.csv`, có thể tái lập huấn luyện & đánh giá holdout theo person:
 
-```text
-1. notebooks/01_eda_dataset.ipynb
-2. notebooks/02_training_experiments.ipynb
-```
-
-`02_training_experiments.ipynb` là source of truth cho final nested LOPO training.
-
-Không nên dùng:
-
-```powershell
+```bash
 python -m src.train
+python -m src.evaluate
 ```
 
-để tái tạo final REP13 artifact nếu `src/train.py` vẫn chưa được migrate hoàn toàn sang protocol research cuối cùng.
+Hoặc chạy bằng Docker (CPU):
+
+```bash
+docker build -t smart-posture-monitor:v03 .
+docker run --rm -p 8000:8000 \
+  -e ALLOWED_ORIGINS="http://localhost:8000,http://127.0.0.1:8000" \
+  smart-posture-monitor:v03
+```
 
 ---
 
@@ -705,17 +744,12 @@ Final V03 đã xác nhận:
 
 ---
 
-## 21. Current limitations
+## 21. Giới hạn hiện tại & Tuyên bố miễn trừ y tế
 
-- Camera protocol vẫn phụ thuộc tương đối vào góc đặt máy khoảng 45° bên trái.
-- Personal Calibration yêu cầu người dùng giữ tư thế `correct` ở đầu lần sử dụng.
-- Dataset giữa các subject chưa hoàn toàn cân bằng số recording.
-- Worst-person Macro F1 khoảng **0.6719**.
-- `lean_right` có recall khoảng **0.8804**, thấp nhất trong 4 class.
-- Hệ thống sử dụng pose 2D, chưa có depth/3D.
-- Runtime FPS vẫn phụ thuộc vào tốc độ YOLO Pose và phần cứng.
-- Cơ chế latest-frame-wins loại bỏ backlog nhưng không làm inference model nhanh hơn.
-- Một số legacy tests và entry point training cũ cần được migrate riêng sang V03 final protocol.
+- **Phụ thuộc góc đặt camera:** Giao thức thu dữ liệu và hình học đặc trưng (`left_ear` -> `nose`) giả định góc camera ~45° bên trái; lật gương khung hình sẽ đảo `lean_left` và `lean_right`.
+- **Dao động giữa các subject:** Dù Mean LOPO Macro-F1 đạt **92.0%**, hai subject khó nhất là `person02` (**0.6719**) và `person13` (**0.6896**, nơi `62/65` mẫu `lean_right` bị nhầm sang `forward_slouch` do trùng lặp hình chiếu 2D), kéo recall toàn cục của `lean_right` xuống **88.04%**.
+- **Chỉ dùng Pose 2D:** Chưa có thông tin chiều sâu 3D; người dùng cần giữ tư thế ngồi thẳng trong 30 frame đầu để thiết lập Personal Baseline.
+- **Không phải thiết bị y tế:** Đây là nguyên mẫu học thuật phục vụ nhận biết tư thế và công thái học; **không** phải thiết bị y tế và không được sử dụng để chẩn đoán hay điều trị lâm sàng.
 
 ---
 
